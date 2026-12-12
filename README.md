@@ -91,6 +91,7 @@ both with and without the optimiser.
 | `compiler/lexer.zig`, `parser.zig`, `ast.zig` | source text to syntax tree |
 | `compiler/check.zig`, `check/`, `types.zig` | safety rules, ownership, lowering to instructions |
 | `compiler/ir.zig`, `backend/xir.h` | the instructions passed from Zig to C++ |
+| `compiler/inline.zig` | copying short tasks into their callers |
 | `compiler/optimize.zig` | folding, copy removal, register allocation |
 | `compiler/backend/emit.cpp`, `runtime_library.hpp` | x86-64 machine code and the small runtime |
 | `compiler/backend/pe.cpp` | the Windows `.exe` or `.dll` file |

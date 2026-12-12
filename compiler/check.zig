@@ -11,6 +11,7 @@ const ast = @import("ast.zig");
 const ir = @import("ir.zig");
 const types = @import("types.zig");
 const optimize = @import("optimize.zig");
+const inliner = @import("inline.zig");
 
 const Error = diag.Error;
 const Type = types.Type;
@@ -285,10 +286,8 @@ pub const Checker = struct {
 
     pub fn finish(self: *Checker) Error!ir.Func {
         const f = self.f;
-        const result = if (self.optimise)
-            try optimize.run(self.arena, f.code.items, f.nslots, f.nparams, f.nlabels)
-        else
-            try optimize.plain(self.arena, f.code.items, f.nslots);
+        // As written. The optimiser runs once every task is there to be seen.
+        const result = try optimize.plain(self.arena, f.code.items, f.nslots);
         return .{
             .code = result.code.ptr,
             .ncode = @intCast(result.code.len),
@@ -298,7 +297,21 @@ pub const Checker = struct {
             .regs = result.regs.ptr,
             .zero = result.zero.ptr,
             .nzero = @intCast(result.zero.len),
+            .nframe = result.nframe,
         };
+    }
+
+    fn optimiseAll(self: *Checker, funcs: []ir.Func) Error!void {
+        try inliner.apply(self.arena, funcs);
+        for (funcs) |*f| {
+            const result = try optimize.run(self.arena, @constCast(f.code[0..f.ncode]), f.nslots, f.nparams, f.nlabels);
+            f.code = result.code.ptr;
+            f.ncode = @intCast(result.code.len);
+            f.regs = result.regs.ptr;
+            f.zero = result.zero.ptr;
+            f.nzero = @intCast(result.zero.len);
+            f.nframe = result.nframe;
+        }
     }
 
     fn task(self: *Checker, info: *TaskInfo) Error!ir.Func {
@@ -380,6 +393,7 @@ pub const Checker = struct {
         const public: []const ir.Export = if (self.library) try self.exports(program) else &.{};
         if (self.helper_funcs.items.len != 0)
             funcs = try std.mem.concat(self.arena, ir.Func, &.{ funcs, self.helper_funcs.items });
+        if (self.optimise) try self.optimiseAll(funcs);
 
         return .{
             .funcs = funcs.ptr,
