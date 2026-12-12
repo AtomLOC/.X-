@@ -1,0 +1,12 @@
+\\ ! was moved; assign the whole value
+record R
+    s ~ text
+    ok ~ truth
+/record
+task eat[take r ~ R] gives whole
+    give 1
+/task
+task main
+    R[s = "x", ok = no] -> flex r
+    eat[take r] is 1 -> r.ok
+/task

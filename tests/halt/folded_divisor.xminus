@@ -1,0 +1,7 @@
+\\ ! halt: folded_divisor.xminus:6: division by zero
+\\ exit 70
+task main
+    7 -> new n
+    0 -> new z
+    n / z -> new q
+/task

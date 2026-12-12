@@ -1,0 +1,6 @@
+\\ ! was moved on line 4
+task main
+    "x" -> new a
+    move a -> new b
+    a -> new c
+/task

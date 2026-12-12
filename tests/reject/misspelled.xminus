@@ -1,0 +1,5 @@
+\\ ! there is no name `totl`
+task main
+    0 -> flex total
+    total + 1 -> totl
+/task

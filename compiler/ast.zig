@@ -1,0 +1,130 @@
+//! The parsed program.
+
+/// A kind as written: a name, or `row[len] of elem`.
+pub const TypeRef = struct { name: []const u8, line: u32, row: ?*const Row = null };
+
+pub const Row = struct { len: u64, elem: TypeRef };
+
+pub const BinOp = enum { add, sub, mul, div, mod, wrap_add, wrap_sub, wrap_mul, eq, ne, lt, le, gt, ge, and_, or_ };
+pub const UnOp = enum { neg, not_, copy, move };
+
+pub const Mode = enum { read, change, take };
+
+pub const Arg = struct {
+    name: ?[]const u8,
+    mode: Mode,
+    value: *Expr,
+};
+
+/// A piece of a text literal: plain bytes or a value in braces.
+pub const Part = union(enum) {
+    bytes: []const u8,
+    value: *Expr,
+};
+
+pub const Expr = struct {
+    /// Levels of expression below and including this one.
+    height: u32 = 1,
+    line: u32,
+    data: union(enum) {
+        number: u64,
+        truth: bool,
+        text: []const Part,
+        name: []const u8,
+        field: struct { base: *Expr, name: []const u8 },
+        /// `base#at`
+        index: struct { base: *Expr, at: *Expr },
+        /// `row[n] of K[value]`: a row with every item set to `value`.
+        fill: struct { kind: TypeRef, value: *Expr },
+        call: struct { target: *Expr, args: []const Arg },
+        unary: struct { op: UnOp, value: *Expr },
+        binary: struct { op: BinOp, left: *Expr, right: *Expr },
+    },
+};
+
+pub const Decl = enum { new, flex, assign };
+
+pub const Dest = struct {
+    decl: Decl,
+    target: *Expr,
+    type: ?TypeRef,
+};
+
+pub const WhenArm = struct { condition: *Expr, body: []const Stmt, line: u32 };
+
+pub const ChooseArm = struct {
+    variant: []const u8,
+    binds: []const []const u8,
+    body: []const Stmt,
+    line: u32,
+};
+
+pub const Stmt = struct {
+    line: u32,
+    data: union(enum) {
+        bind: struct { check: bool, source: *Expr, dest: ?Dest },
+        need: *Expr,
+        when: struct { arms: []const WhenArm, otherwise: ?[]const Stmt },
+        each: struct { name: []const u8, from: *Expr, inclusive: bool, to: *Expr, body: []const Stmt },
+        during: struct { condition: *Expr, body: []const Stmt },
+        forever: []const Stmt,
+        choose: struct { subject: *Expr, arms: []const ChooseArm, otherwise: ?[]const Stmt },
+        attempt: struct {
+            source: *Expr,
+            flex: bool,
+            name: ?[]const u8,
+            ok: []const Stmt,
+            why: ?[]const u8,
+            failed: []const Stmt,
+        },
+        give: ?*Expr,
+        fail: *Expr,
+        /// `raw` ... `/raw`: the only place foreign tasks may be called.
+        raw: []const Stmt,
+        stop,
+        skip,
+    },
+};
+
+pub const Param = struct { mode: Mode, name: []const u8, type: TypeRef };
+
+pub const Task = struct {
+    public: bool = false,
+    name: []const u8,
+    line: u32,
+    params: []const Param,
+    gives: ?TypeRef,
+    errs: ?TypeRef,
+    needs: []const *Expr,
+    promises: []const *Expr,
+    body: []const Stmt,
+    end_line: u32,
+};
+
+pub const Field = struct { name: []const u8, type: TypeRef };
+
+pub const Record = struct { name: []const u8, line: u32, fields: []const Field };
+
+pub const Variant = struct { name: []const u8, line: u32, fields: []const Field };
+
+pub const Choice = struct { name: []const u8, line: u32, variants: []const Variant };
+
+pub const Kind = struct { name: []const u8, line: u32, base: TypeRef, low: *Expr, high: *Expr };
+
+/// A task that lives in another library. It has no body.
+pub const Foreign = struct {
+    library: []const u8,
+    name: []const u8,
+    line: u32,
+    params: []const Param,
+    gives: ?TypeRef,
+};
+
+pub const Program = struct {
+    foreign: []const Foreign = &.{},
+    uses: []const []const u8,
+    tasks: []const Task,
+    records: []const Record,
+    choices: []const Choice,
+    kinds: []const Kind,
+};

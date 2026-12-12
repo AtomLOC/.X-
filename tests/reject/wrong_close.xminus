@@ -1,0 +1,5 @@
+\\ ! expected `/when`
+task main
+    when yes
+    /each
+/task

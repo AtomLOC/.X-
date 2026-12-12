@@ -1,0 +1,806 @@
+\\ > signed mismatches 0
+\\ > unsigned mismatches 0
+use screen
+
+\\ Dividing by a fixed number takes a different, faster route than dividing by a
+\\ value only known while running. Both must always agree.
+task slow_q[n ~ whole, d ~ whole] gives whole
+    give n / d
+/task
+task slow_r[n ~ whole, d ~ whole] gives whole
+    give n mod d
+/task
+task slow_uq[n ~ natural, d ~ natural] gives natural
+    give n / d
+/task
+task slow_ur[n ~ natural, d ~ natural] gives natural
+    give n mod d
+/task
+task s0[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 2 is not slow_q[n, 2]
+        bad + 1 -> bad
+    /when
+    when n mod 2 is not slow_r[n, 2]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s1[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 3 is not slow_q[n, 3]
+        bad + 1 -> bad
+    /when
+    when n mod 3 is not slow_r[n, 3]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s2[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 4 is not slow_q[n, 4]
+        bad + 1 -> bad
+    /when
+    when n mod 4 is not slow_r[n, 4]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s3[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 5 is not slow_q[n, 5]
+        bad + 1 -> bad
+    /when
+    when n mod 5 is not slow_r[n, 5]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s4[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 6 is not slow_q[n, 6]
+        bad + 1 -> bad
+    /when
+    when n mod 6 is not slow_r[n, 6]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s5[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 7 is not slow_q[n, 7]
+        bad + 1 -> bad
+    /when
+    when n mod 7 is not slow_r[n, 7]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s6[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 8 is not slow_q[n, 8]
+        bad + 1 -> bad
+    /when
+    when n mod 8 is not slow_r[n, 8]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s7[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 9 is not slow_q[n, 9]
+        bad + 1 -> bad
+    /when
+    when n mod 9 is not slow_r[n, 9]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s8[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 10 is not slow_q[n, 10]
+        bad + 1 -> bad
+    /when
+    when n mod 10 is not slow_r[n, 10]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s9[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 11 is not slow_q[n, 11]
+        bad + 1 -> bad
+    /when
+    when n mod 11 is not slow_r[n, 11]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s10[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 12 is not slow_q[n, 12]
+        bad + 1 -> bad
+    /when
+    when n mod 12 is not slow_r[n, 12]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s11[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 13 is not slow_q[n, 13]
+        bad + 1 -> bad
+    /when
+    when n mod 13 is not slow_r[n, 13]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s12[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 16 is not slow_q[n, 16]
+        bad + 1 -> bad
+    /when
+    when n mod 16 is not slow_r[n, 16]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s13[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 25 is not slow_q[n, 25]
+        bad + 1 -> bad
+    /when
+    when n mod 25 is not slow_r[n, 25]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s14[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 100 is not slow_q[n, 100]
+        bad + 1 -> bad
+    /when
+    when n mod 100 is not slow_r[n, 100]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s15[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 125 is not slow_q[n, 125]
+        bad + 1 -> bad
+    /when
+    when n mod 125 is not slow_r[n, 125]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s16[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 127 is not slow_q[n, 127]
+        bad + 1 -> bad
+    /when
+    when n mod 127 is not slow_r[n, 127]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s17[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 128 is not slow_q[n, 128]
+        bad + 1 -> bad
+    /when
+    when n mod 128 is not slow_r[n, 128]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s18[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 641 is not slow_q[n, 641]
+        bad + 1 -> bad
+    /when
+    when n mod 641 is not slow_r[n, 641]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s19[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 1000 is not slow_q[n, 1000]
+        bad + 1 -> bad
+    /when
+    when n mod 1000 is not slow_r[n, 1000]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s20[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 65535 is not slow_q[n, 65535]
+        bad + 1 -> bad
+    /when
+    when n mod 65535 is not slow_r[n, 65535]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s21[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 65536 is not slow_q[n, 65536]
+        bad + 1 -> bad
+    /when
+    when n mod 65536 is not slow_r[n, 65536]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s22[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 1000000007 is not slow_q[n, 1000000007]
+        bad + 1 -> bad
+    /when
+    when n mod 1000000007 is not slow_r[n, 1000000007]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s23[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 2147483647 is not slow_q[n, 2147483647]
+        bad + 1 -> bad
+    /when
+    when n mod 2147483647 is not slow_r[n, 2147483647]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s24[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 2147483648 is not slow_q[n, 2147483648]
+        bad + 1 -> bad
+    /when
+    when n mod 2147483648 is not slow_r[n, 2147483648]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s25[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 4294967295 is not slow_q[n, 4294967295]
+        bad + 1 -> bad
+    /when
+    when n mod 4294967295 is not slow_r[n, 4294967295]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s26[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 4294967296 is not slow_q[n, 4294967296]
+        bad + 1 -> bad
+    /when
+    when n mod 4294967296 is not slow_r[n, 4294967296]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s27[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 4294967297 is not slow_q[n, 4294967297]
+        bad + 1 -> bad
+    /when
+    when n mod 4294967297 is not slow_r[n, 4294967297]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s28[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 1234567890123 is not slow_q[n, 1234567890123]
+        bad + 1 -> bad
+    /when
+    when n mod 1234567890123 is not slow_r[n, 1234567890123]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s29[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 4611686018427387904 is not slow_q[n, 4611686018427387904]
+        bad + 1 -> bad
+    /when
+    when n mod 4611686018427387904 is not slow_r[n, 4611686018427387904]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s30[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 4611686018427387905 is not slow_q[n, 4611686018427387905]
+        bad + 1 -> bad
+    /when
+    when n mod 4611686018427387905 is not slow_r[n, 4611686018427387905]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task s31[n ~ whole] gives whole
+    0 -> flex bad
+    when n / 9223372036854775807 is not slow_q[n, 9223372036854775807]
+        bad + 1 -> bad
+    /when
+    when n mod 9223372036854775807 is not slow_r[n, 9223372036854775807]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u0[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 2 is not slow_uq[n, 2]
+        bad + 1 -> bad
+    /when
+    when n mod 2 is not slow_ur[n, 2]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u1[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 3 is not slow_uq[n, 3]
+        bad + 1 -> bad
+    /when
+    when n mod 3 is not slow_ur[n, 3]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u2[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 4 is not slow_uq[n, 4]
+        bad + 1 -> bad
+    /when
+    when n mod 4 is not slow_ur[n, 4]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u3[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 5 is not slow_uq[n, 5]
+        bad + 1 -> bad
+    /when
+    when n mod 5 is not slow_ur[n, 5]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u4[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 6 is not slow_uq[n, 6]
+        bad + 1 -> bad
+    /when
+    when n mod 6 is not slow_ur[n, 6]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u5[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 7 is not slow_uq[n, 7]
+        bad + 1 -> bad
+    /when
+    when n mod 7 is not slow_ur[n, 7]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u6[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 8 is not slow_uq[n, 8]
+        bad + 1 -> bad
+    /when
+    when n mod 8 is not slow_ur[n, 8]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u7[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 9 is not slow_uq[n, 9]
+        bad + 1 -> bad
+    /when
+    when n mod 9 is not slow_ur[n, 9]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u8[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 10 is not slow_uq[n, 10]
+        bad + 1 -> bad
+    /when
+    when n mod 10 is not slow_ur[n, 10]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u9[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 11 is not slow_uq[n, 11]
+        bad + 1 -> bad
+    /when
+    when n mod 11 is not slow_ur[n, 11]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u10[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 12 is not slow_uq[n, 12]
+        bad + 1 -> bad
+    /when
+    when n mod 12 is not slow_ur[n, 12]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u11[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 13 is not slow_uq[n, 13]
+        bad + 1 -> bad
+    /when
+    when n mod 13 is not slow_ur[n, 13]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u12[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 16 is not slow_uq[n, 16]
+        bad + 1 -> bad
+    /when
+    when n mod 16 is not slow_ur[n, 16]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u13[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 25 is not slow_uq[n, 25]
+        bad + 1 -> bad
+    /when
+    when n mod 25 is not slow_ur[n, 25]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u14[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 100 is not slow_uq[n, 100]
+        bad + 1 -> bad
+    /when
+    when n mod 100 is not slow_ur[n, 100]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u15[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 125 is not slow_uq[n, 125]
+        bad + 1 -> bad
+    /when
+    when n mod 125 is not slow_ur[n, 125]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u16[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 127 is not slow_uq[n, 127]
+        bad + 1 -> bad
+    /when
+    when n mod 127 is not slow_ur[n, 127]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u17[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 128 is not slow_uq[n, 128]
+        bad + 1 -> bad
+    /when
+    when n mod 128 is not slow_ur[n, 128]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u18[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 641 is not slow_uq[n, 641]
+        bad + 1 -> bad
+    /when
+    when n mod 641 is not slow_ur[n, 641]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u19[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 1000 is not slow_uq[n, 1000]
+        bad + 1 -> bad
+    /when
+    when n mod 1000 is not slow_ur[n, 1000]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u20[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 65535 is not slow_uq[n, 65535]
+        bad + 1 -> bad
+    /when
+    when n mod 65535 is not slow_ur[n, 65535]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u21[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 65536 is not slow_uq[n, 65536]
+        bad + 1 -> bad
+    /when
+    when n mod 65536 is not slow_ur[n, 65536]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u22[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 1000000007 is not slow_uq[n, 1000000007]
+        bad + 1 -> bad
+    /when
+    when n mod 1000000007 is not slow_ur[n, 1000000007]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u23[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 2147483647 is not slow_uq[n, 2147483647]
+        bad + 1 -> bad
+    /when
+    when n mod 2147483647 is not slow_ur[n, 2147483647]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u24[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 2147483648 is not slow_uq[n, 2147483648]
+        bad + 1 -> bad
+    /when
+    when n mod 2147483648 is not slow_ur[n, 2147483648]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u25[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 4294967295 is not slow_uq[n, 4294967295]
+        bad + 1 -> bad
+    /when
+    when n mod 4294967295 is not slow_ur[n, 4294967295]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u26[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 4294967296 is not slow_uq[n, 4294967296]
+        bad + 1 -> bad
+    /when
+    when n mod 4294967296 is not slow_ur[n, 4294967296]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u27[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 4294967297 is not slow_uq[n, 4294967297]
+        bad + 1 -> bad
+    /when
+    when n mod 4294967297 is not slow_ur[n, 4294967297]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u28[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 1234567890123 is not slow_uq[n, 1234567890123]
+        bad + 1 -> bad
+    /when
+    when n mod 1234567890123 is not slow_ur[n, 1234567890123]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u29[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 4611686018427387904 is not slow_uq[n, 4611686018427387904]
+        bad + 1 -> bad
+    /when
+    when n mod 4611686018427387904 is not slow_ur[n, 4611686018427387904]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u30[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 4611686018427387905 is not slow_uq[n, 4611686018427387905]
+        bad + 1 -> bad
+    /when
+    when n mod 4611686018427387905 is not slow_ur[n, 4611686018427387905]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u31[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 9223372036854775807 is not slow_uq[n, 9223372036854775807]
+        bad + 1 -> bad
+    /when
+    when n mod 9223372036854775807 is not slow_ur[n, 9223372036854775807]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u32[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 9223372036854775808 is not slow_uq[n, 9223372036854775808]
+        bad + 1 -> bad
+    /when
+    when n mod 9223372036854775808 is not slow_ur[n, 9223372036854775808]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u33[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 9223372036854775809 is not slow_uq[n, 9223372036854775809]
+        bad + 1 -> bad
+    /when
+    when n mod 9223372036854775809 is not slow_ur[n, 9223372036854775809]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u34[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 12345678901234567890 is not slow_uq[n, 12345678901234567890]
+        bad + 1 -> bad
+    /when
+    when n mod 12345678901234567890 is not slow_ur[n, 12345678901234567890]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u35[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 18446744073709551614 is not slow_uq[n, 18446744073709551614]
+        bad + 1 -> bad
+    /when
+    when n mod 18446744073709551614 is not slow_ur[n, 18446744073709551614]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task u36[n ~ natural] gives whole
+    0 -> flex bad
+    when n / 18446744073709551615 is not slow_uq[n, 18446744073709551615]
+        bad + 1 -> bad
+    /when
+    when n mod 18446744073709551615 is not slow_ur[n, 18446744073709551615]
+        bad + 1 -> bad
+    /when
+    give bad
+/task
+task signed[n ~ whole] gives whole
+    0 -> flex bad
+    bad + s0[n] -> bad
+    bad + s1[n] -> bad
+    bad + s2[n] -> bad
+    bad + s3[n] -> bad
+    bad + s4[n] -> bad
+    bad + s5[n] -> bad
+    bad + s6[n] -> bad
+    bad + s7[n] -> bad
+    bad + s8[n] -> bad
+    bad + s9[n] -> bad
+    bad + s10[n] -> bad
+    bad + s11[n] -> bad
+    bad + s12[n] -> bad
+    bad + s13[n] -> bad
+    bad + s14[n] -> bad
+    bad + s15[n] -> bad
+    bad + s16[n] -> bad
+    bad + s17[n] -> bad
+    bad + s18[n] -> bad
+    bad + s19[n] -> bad
+    bad + s20[n] -> bad
+    bad + s21[n] -> bad
+    bad + s22[n] -> bad
+    bad + s23[n] -> bad
+    bad + s24[n] -> bad
+    bad + s25[n] -> bad
+    bad + s26[n] -> bad
+    bad + s27[n] -> bad
+    bad + s28[n] -> bad
+    bad + s29[n] -> bad
+    bad + s30[n] -> bad
+    bad + s31[n] -> bad
+    give bad
+/task
+task unsigned[n ~ natural] gives whole
+    0 -> flex bad
+    bad + u0[n] -> bad
+    bad + u1[n] -> bad
+    bad + u2[n] -> bad
+    bad + u3[n] -> bad
+    bad + u4[n] -> bad
+    bad + u5[n] -> bad
+    bad + u6[n] -> bad
+    bad + u7[n] -> bad
+    bad + u8[n] -> bad
+    bad + u9[n] -> bad
+    bad + u10[n] -> bad
+    bad + u11[n] -> bad
+    bad + u12[n] -> bad
+    bad + u13[n] -> bad
+    bad + u14[n] -> bad
+    bad + u15[n] -> bad
+    bad + u16[n] -> bad
+    bad + u17[n] -> bad
+    bad + u18[n] -> bad
+    bad + u19[n] -> bad
+    bad + u20[n] -> bad
+    bad + u21[n] -> bad
+    bad + u22[n] -> bad
+    bad + u23[n] -> bad
+    bad + u24[n] -> bad
+    bad + u25[n] -> bad
+    bad + u26[n] -> bad
+    bad + u27[n] -> bad
+    bad + u28[n] -> bad
+    bad + u29[n] -> bad
+    bad + u30[n] -> bad
+    bad + u31[n] -> bad
+    bad + u32[n] -> bad
+    bad + u33[n] -> bad
+    bad + u34[n] -> bad
+    bad + u35[n] -> bad
+    bad + u36[n] -> bad
+    give bad
+/task
+
+task main
+    0 -> flex bad
+    0 -> flex ubad
+    each i in -3000 thru 3000
+        bad + signed[i] -> bad
+        bad + signed[i wrap* 3074457345618258603] -> bad
+        bad + signed[9223372036854775807 - (i + 3000)] -> bad
+        bad + signed[-9223372036854775808 + (i + 3000)] -> bad
+    /each
+    each i in 0 thru 3000
+        natural[i] -> new u
+        ubad + unsigned[u] -> ubad
+        ubad + unsigned[u wrap* 6148914691236517205] -> ubad
+        ubad + unsigned[18446744073709551615 - u] -> ubad
+        ubad + unsigned[9223372036854775808 wrap+ u] -> ubad
+        ubad + unsigned[9223372036854775808 wrap- u] -> ubad
+    /each
+    screen.say["signed mismatches {bad}"]
+    screen.say["unsigned mismatches {ubad}"]
+/task

@@ -1,0 +1,12 @@
+\\ ! `r` was moved on line 11
+record R
+    s ~ text
+    t ~ text
+/record
+task eat[take r ~ R] gives text
+    give "y"
+/task
+task main
+    R[s = "x", t = "z"] -> flex r
+    eat[take r] -> r.s
+/task

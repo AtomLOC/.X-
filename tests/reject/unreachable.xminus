@@ -1,0 +1,8 @@
+\\ ! can never run
+use screen
+task main
+    forever
+        stop
+        screen.say["x"]
+    /forever
+/task

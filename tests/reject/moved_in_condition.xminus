@@ -1,0 +1,9 @@
+\\ ! is moved inside the loop
+task eat[take s ~ text] gives truth
+    give yes
+/task
+task main
+    "x" -> new a
+    during eat[take a]
+    /during
+/task

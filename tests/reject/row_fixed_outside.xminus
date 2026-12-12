@@ -1,0 +1,5 @@
+\\ ! item 4 is outside a row of 4
+task main
+    row[4] of whole[0] -> flex r
+    1 -> r#4
+/task

@@ -1,0 +1,5 @@
+\\ ! is not flexible
+task main
+    row[4] of whole[0] -> new r
+    1 -> r#0
+/task

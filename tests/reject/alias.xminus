@@ -1,0 +1,7 @@
+\\ ! is passed twice
+task f[change a ~ whole, change b ~ whole]
+/task
+task main
+    1 -> flex x
+    f[change x, change x]
+/task

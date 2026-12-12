@@ -1,0 +1,6 @@
+\\ ! halt: narrow.xminus:5: number out of range
+\\ exit 70
+task main
+    100 -> flex n ~ whole8
+    n + n -> n
+/task

@@ -1,0 +1,51 @@
+\\ > 5
+\\ > bad: empty
+\\ > bad: odd[7]
+\\ > outer saw odd[7] after step 1
+\\ > done
+\\ ! failed: odd[9]
+\\ exit 1
+use screen
+
+choice Trouble
+    empty
+    odd[value ~ whole]
+/choice
+
+task half[n ~ whole] gives whole else Trouble
+    when n is 0
+        fail Trouble.empty
+    /when
+    when n mod 2 is not 0
+        fail Trouble.odd[n]
+    /when
+    give n / 2
+/task
+
+task twice[n ~ whole] gives text else Trouble
+    "step 1" -> new note
+    check half[n] -> new h
+    give "{h} after {note}"
+/task
+
+task show[n ~ whole]
+    attempt half[n] -> new h
+        screen.say["{h}"]
+    failed why
+        screen.say["bad: {why}"]
+    /attempt
+/task
+
+task main else Trouble
+    show[10]
+    show[0]
+    show[7]
+    attempt twice[7] -> new s
+        screen.say[s]
+    failed why
+        screen.say["outer saw {why} after step 1"]
+    /attempt
+    screen.say["done"]
+    check half[9] -> new never
+    screen.say["{never}"]
+/task

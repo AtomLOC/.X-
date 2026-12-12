@@ -1,0 +1,21 @@
+use screen
+record Item
+    name ~ text
+    count ~ whole
+/record
+
+task make[n ~ whole] gives Item
+    give Item[name = "item {n}", count = n]
+/task
+
+task main
+    0 -> flex total
+    each i in 0 upto 1000000
+        make[i] -> new item
+        when item.name is "item 500000"
+            total + 1000000 -> total
+        /when
+        total + item.count -> total
+    /each
+    screen.say["{total}"]
+/task

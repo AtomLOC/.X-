@@ -1,0 +1,11 @@
+\\ ! halt: overflow.xminus:9: number overflow
+\\ exit 70
+\\ > before
+use screen
+
+task main
+    screen.say["before"]
+    9223372036854775807 -> flex n
+    n + 1 -> n
+    screen.say["after"]
+/task

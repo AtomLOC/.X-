@@ -1,0 +1,7 @@
+\\ ! is moved inside the loop
+task main
+    "x" -> new a
+    each i in 0 upto 2
+        move a -> new b
+    /each
+/task

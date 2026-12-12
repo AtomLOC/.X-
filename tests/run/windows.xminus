@@ -1,0 +1,36 @@
+\\ Calls into Windows' own libraries.
+\\ > length 5
+\\ > six values 1
+\\ > negative -42
+\\ > out value 259
+\\ > frequency yes
+use screen
+
+foreign "kernel32"
+    task lstrlenA[s ~ text] gives whole32
+    task CompareStringA[locale ~ natural32, flags ~ natural32, a ~ text, na ~ whole32, b ~ text, nb ~ whole32] gives whole32
+    task GetCurrentProcess gives whole
+    task GetExitCodeProcess[process ~ whole, change code ~ natural32] gives whole32
+    task QueryPerformanceFrequency[change f ~ whole] gives whole32
+/foreign
+
+foreign "msvcrt"
+    task atoi[s ~ text] gives whole32
+/foreign
+
+task main
+    raw
+        lstrlenA["five!"] -> new length
+        screen.say["length {length}"]
+        CompareStringA[1024, 0, "abc", -1, "abd", -1] -> new order
+        screen.say["six values {order}"]
+        atoi["-42"] -> new negative
+        screen.say["negative {negative}"]
+        0 -> flex code ~ natural32
+        GetExitCodeProcess[GetCurrentProcess[], change code] -> new ok
+        screen.say["out value {code}"]
+        0 -> flex frequency
+        QueryPerformanceFrequency[change frequency] -> new found
+        screen.say["frequency {frequency > 0}"]
+    /raw
+/task

@@ -1,0 +1,5 @@
+\\ ! differ only by case
+task main
+    1 -> new total
+    2 -> new Total
+/task

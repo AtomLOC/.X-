@@ -1,0 +1,11 @@
+\\ ! must cover case `b`
+choice C
+    a
+    b
+/choice
+task main
+    C.a -> new c
+    choose c
+        on a
+    /choose
+/task

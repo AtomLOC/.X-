@@ -1,0 +1,4 @@
+\\ ! use screen
+task main
+    screen.say["x"]
+/task

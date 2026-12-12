@@ -1,0 +1,5 @@
+\\ ! write `copy` or `move`
+task main
+    "x" -> new a
+    a -> new b
+/task

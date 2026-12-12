@@ -1,0 +1,8 @@
+\\ ! halt: register_overflow.xminus:6: number overflow
+\\ exit 70
+task main
+    1 -> flex n
+    each i in 0 upto 100
+        n * 3 -> n
+    /each
+/task

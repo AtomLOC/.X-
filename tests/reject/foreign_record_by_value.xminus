@@ -1,0 +1,9 @@
+\\ ! cannot be given to another language
+record P
+    x ~ whole
+/record
+foreign "kernel32"
+    task f[p ~ P]
+/foreign
+task main
+/task

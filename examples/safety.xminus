@@ -1,0 +1,39 @@
+\\ Limited kinds, contracts and expected failure.
+\\ > refused: short[150]
+use screen
+
+kind Money = whole 0..1000000000
+
+record Account
+    owner ~ text
+    balance ~ Money
+/record
+
+choice BankError
+    short[missing ~ Money]
+/choice
+
+task deposit[change account ~ Account, amount ~ Money]
+    need amount > 0
+    promise account.balance > 0
+    Money[account.balance + amount] -> account.balance
+/task
+
+task withdraw[change account ~ Account, amount ~ Money] gives Money else BankError
+    when amount > account.balance
+        fail BankError.short[Money[amount - account.balance]]
+    /when
+    Money[account.balance - amount] -> account.balance
+    give account.balance
+/task
+
+task main
+    Account[owner = "Sam", balance = 0] -> flex account
+    deposit[change account, 100]
+
+    attempt withdraw[change account, 250] -> new left
+        screen.say["{account.owner} has {left} left"]
+    failed why
+        screen.say["refused: {why}"]
+    /attempt
+/task

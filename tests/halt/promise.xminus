@@ -1,0 +1,9 @@
+\\ ! halt: promise.xminus:4: a promise was broken
+\\ exit 70
+task double[n ~ whole] gives whole
+    promise result > n
+    give n * 2
+/task
+task main
+    double[-1] -> new x
+/task

@@ -1,0 +1,7 @@
+\\ ! is not used
+task f gives whole
+    give 1
+/task
+task main
+    f[]
+/task

@@ -1,0 +1,13 @@
+\\ ! was moved while it was being passed
+record R
+    s ~ text
+/record
+task eat[take r ~ R] gives whole
+    give 1
+/task
+task f[change r ~ R, n ~ whole]
+/task
+task main
+    R[s = "x"] -> flex r
+    f[change r, eat[take r]]
+/task

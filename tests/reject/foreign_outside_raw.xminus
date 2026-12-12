@@ -1,0 +1,7 @@
+\\ ! call it inside `raw`
+foreign "kernel32"
+    task GetTickCount64 gives natural
+/foreign
+task main
+    GetTickCount64[] -> new t
+/task

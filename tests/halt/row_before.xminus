@@ -1,0 +1,7 @@
+\\ ! halt: row_before.xminus:6: item outside the row
+\\ exit 70
+task main
+    row[4] of text["a"] -> flex r
+    -1 -> flex i
+    copy r#i -> new t
+/task

@@ -1,0 +1,10 @@
+\\ ! halt: narrowing.xminus:9: number out of range
+\\ exit 70
+\\ > 5
+use screen
+task main
+    5 -> new five
+    screen.say["{natural[five]}"]
+    0 - 1 -> new n
+    natural[n] -> new bad
+/task

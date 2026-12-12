@@ -1,0 +1,6 @@
+\\ ! named without a path
+foreign "..\\\\evil"
+    task f
+/foreign
+task main
+/task
