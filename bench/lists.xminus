@@ -1,0 +1,23 @@
+\\ Lists: growing, reading by item number, going through, and sorting.
+use screen
+
+task main
+    {} -> flex xs ~ list of whole
+    1 -> flex seed
+    each i in 0 upto 1000000
+        (seed * 1103515245 + 12345) mod 2147483648 -> seed
+        xs.add[seed]
+    /each
+    0 -> flex total
+    each pass in 0 upto 20
+        each i in 0 upto xs.size
+            total + xs#i mod 1000 -> total
+            xs#i + 1 -> xs#i
+        /each
+        each x in xs
+            total + x mod 7 -> total
+        /each
+    /each
+    xs.sort[]
+    screen.say["{total} {xs#0} {xs#(xs.size - 1)}"]
+/task

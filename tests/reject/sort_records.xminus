@@ -1,0 +1,8 @@
+\\ ! only numbers and texts can be sorted
+record R
+    x ~ whole
+/record
+task main
+    {R[x = 1]} -> flex a
+    a.sort[]
+/task

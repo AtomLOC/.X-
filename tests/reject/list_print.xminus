@@ -1,0 +1,6 @@
+\\ ! cannot be put in a text
+use screen
+task main
+    {1} -> new a
+    screen.say["{a}"]
+/task

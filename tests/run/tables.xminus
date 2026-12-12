@@ -1,0 +1,133 @@
+\\ Tables: text and number keys, many entries, removal, nesting.
+\\ > counts the 3 cat 2 sat 1
+\\ > find 3 none yes no
+\\ > removed yes no size 2
+\\ > keys cat sat
+\\ > numbers 20000 ok
+\\ > after removing 10000 ok
+\\ > copy 1 99
+\\ > groups a: apple avocado; b: banana
+\\ > lists 2 3
+\\ > empty 0 no no
+\\ > refilled 1
+use screen
+use math
+
+record Group
+    items ~ list of text
+/record
+
+task count_words[line ~ text] gives table of text to whole
+    {} -> flex counts ~ table of text to whole
+    " " -> new space
+    text.split[line, space] -> new words
+    each word in words
+        when counts.has[word]
+            counts#word + 1 -> counts#word
+        otherwise
+            1 -> counts#word
+        /when
+    /each
+    give counts
+/task
+
+task shown[m ~ maybe whole] gives text
+    attempt m -> new n
+        give "{n}"
+    failed
+        give "none"
+    /attempt
+/task
+
+task main
+    "the cat the sat the cat" -> new line
+    count_words[line] -> flex counts
+    "the" -> new the
+    "cat" -> new cat
+    "sat" -> new sat
+    "dog" -> new dog
+    screen.say["counts the {counts#the} cat {counts#cat} sat {counts#sat}"]
+    counts.find[the] -> new found
+    counts.find[dog] -> new missing
+    counts.has[cat] -> new yes_cat
+    counts.has[dog] -> new no_dog
+    screen.say["find {shown[found]} {shown[missing]} {yes_cat} {no_dog}"]
+    counts.remove[the] -> new first
+    counts.remove[the] -> new second
+    screen.say["removed {first} {second} size {counts.size}"]
+    counts.keys[] -> flex keys
+    keys.sort[]
+    " " -> new space
+    keys.join[space] -> new joined
+    screen.say["keys {joined}"]
+
+    {} -> flex squares ~ table of whole to whole
+    each i in 0 upto 20000
+        i * i -> squares#(i * 7919)
+    /each
+    yes -> flex good
+    each i in 0 upto 20000
+        squares#(i * 7919) is i * i and good -> good
+    /each
+    when good
+        screen.say["numbers {squares.size} ok"]
+    /when
+    each i in 0 upto 10000
+        need squares.remove[i * 2 * 7919]
+    /each
+    each i in 0 upto 20000
+        squares.has[i * 7919] -> new there
+        i mod 2 -> new odd
+        when odd is 1
+            there and squares#(i * 7919) is i * i and good -> good
+        otherwise
+            not there and good -> good
+        /when
+    /each
+    when good
+        screen.say["after removing {squares.size} ok"]
+    /when
+
+    {} -> flex small ~ table of whole to whole
+    1 -> small#1
+    copy small -> flex twin
+    99 -> twin#1
+    screen.say["copy {small#1} {twin#1}"]
+
+    {} -> flex groups ~ table of text to Group
+    {"apple", "banana", "avocado"} -> new fruit
+    each f in fruit
+        f#0 -> new letter
+        when not groups.has[letter]
+            Group[items = {}] -> flex fresh
+            groups.put[letter, move fresh]
+        /when
+        groups#letter.items.add[copy f]
+    /each
+    "a" -> new a
+    "b" -> new b
+    groups#a.items.join[space] -> new as
+    groups#b.items.join[space] -> new bs
+    screen.say["groups a: {as}; b: {bs}"]
+
+    {} -> flex lists ~ table of whole to list of whole
+    lists.put[1, {1, 2}]
+    lists.put[2, {3}]
+    lists.put[1, {4, 5}]
+    lists#2.add[6]
+    lists#2.add[7]
+    screen.say["lists {lists#1.size} {lists#2.size}"]
+    need lists.remove[1]
+    copy lists -> new kept
+    need kept.size is 1
+
+    {} -> flex gone ~ table of text to text
+    gone.has[a] -> new h1
+    gone.remove[a] -> new h2
+    screen.say["empty {gone.size} {h1} {h2}"]
+    "v" -> gone#a
+    need gone.remove[a]
+    copy gone -> flex again
+    "w" -> again#b
+    screen.say["refilled {again.size}"]
+/task

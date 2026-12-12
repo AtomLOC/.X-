@@ -1,0 +1,20 @@
+\\ ! something is still looking inside it
+task more[change a ~ list of whole] gives whole
+    a.add[1]
+    give 0
+/task
+task f[x ~ list of list of whole, n ~ whole]
+/task
+task main
+    {1} -> flex a
+    {{2}} -> flex b
+    f[b, more[change a]]
+    f[{}, b.size]
+    g[b, more_b[change b]]
+/task
+task more_b[change a ~ list of list of whole] gives whole
+    a.add[{}]
+    give 0
+/task
+task g[x ~ list of list of whole, n ~ whole]
+/task

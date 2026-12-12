@@ -1,0 +1,6 @@
+\\ ! halt: list_empty_remove.xminus:5: item outside the list
+\\ exit 70
+task main
+    {} -> flex xs ~ list of whole
+    xs.remove[0]
+/task

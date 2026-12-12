@@ -95,12 +95,23 @@ pub fn value(self: *Checker, e: *const ast.Expr, want: ?*Type, use: Use) Error!V
         },
         .text => |parts| return self.fit(try self.textValue(parts, e.line), want, e.line),
         .fill => |f| return self.fit(try self.fillRow(f.kind, f.value), want, e.line),
+        .list => |items| return self.fit(try self.literalList(items, want, e.line), want, e.line),
         .name, .field, .index => {
             // `.size` of a row or text, and `#` on a text.
             if (e.data == .field and std.mem.eql(u8, e.data.field.name, "size")) {
                 const base = e.data.field.base;
-                if (base.data == .text or base.data == .call or base.data == .index) {
+                if (base.data == .text or base.data == .call or base.data == .index or base.data == .list) {
                     const v = try self.value(base, null, .borrow);
+                    if (v.type.tag == .list) {
+                        const n = try self.temp(&types.whole);
+                        try self.copyWords(n.slot, try self.listSize(v.slot), 1);
+                        return self.fit(n, want, e.line);
+                    }
+                    if (v.type.tag == .table) {
+                        const n = try self.temp(&types.whole);
+                        try self.copyWords(n.slot, try self.tableSize(v.slot), 1);
+                        return self.fit(n, want, e.line);
+                    }
                     if (v.type.tag == .text) return self.fit(try self.textSize(v.slot), want, e.line);
                     if (v.type.tag == .row) return self.fit(try self.number(v.type.len, &types.whole, e.line), want, e.line);
                     return self.fit(try self.part(v, try self.fieldOf(v.type, "size", e.line)), want, e.line);
@@ -108,15 +119,22 @@ pub fn value(self: *Checker, e: *const ast.Expr, want: ?*Type, use: Use) Error!V
                 if (try self.place(base)) |p| {
                     if (p.type.tag == .row) return self.fit(try self.number(p.type.len, &types.whole, e.line), want, e.line);
                     if (p.type.tag == .text) return self.fit(try self.textSize((try self.read(p)).slot), want, e.line);
+                    if (p.type.tag == .list or p.type.tag == .table) {
+                        const word = try self.wordOf(p);
+                        const n = try self.temp(&types.whole);
+                        try self.copyWords(n.slot, if (p.type.tag == .list) try self.listSize(word) else try self.tableSize(word), 1);
+                        return self.fit(n, want, e.line);
+                    }
                 }
             }
             if (e.data == .index) {
                 const x = e.data.index;
                 if (try self.place(x.base)) |base| {
                     if (base.type.tag == .text) return self.fit(try self.letterAt((try self.read(base)).slot, x.at, e.line), want, e.line);
-                    const p = try self.item(base, x.at, e.line);
+                    const p = try self.item(base, x.at, e.line, false);
                     if (use == .own and p.type.holds)
                         return self.d.fail(e.line, "`{s}` holds memory and is not copied silently; write `copy` or `move`", .{p.type.name});
+                    if (p.type.deep) return self.fit(try self.borrowPlace(p), want, e.line);
                     return self.fit(try self.read(p), want, e.line);
                 }
                 const v = try self.value(x.base, null, .borrow);
@@ -126,6 +144,7 @@ pub fn value(self: *Checker, e: *const ast.Expr, want: ?*Type, use: Use) Error!V
             if (try self.place(e)) |p| {
                 if (use == .own and p.type.holds)
                     return self.d.fail(e.line, "`{s}` holds memory and is not copied silently; write `copy` or `move`", .{p.type.name});
+                if (p.type.deep) return self.fit(try self.borrowPlace(p), want, e.line);
                 return self.fit(try self.read(p), want, e.line);
             }
             const f = e.data.field;
@@ -217,6 +236,7 @@ pub fn moveOut(self: *Checker, e: *const ast.Expr, line: u32) Error!Value {
     const p = (try self.place(e)).?;
     const local = self.f.locals.items[p.local];
     if (!local.owned()) return self.d.fail(line, "`{s}` is borrowed, so it cannot be moved", .{local.name});
+    try self.unlocked(p.local, self.f.locks.items.len, line);
     const out = try self.temp(local.type);
     try self.copyWords(out.slot, local.slot, local.type.words);
     if (local.type.holds) try self.zeroWords(local.slot, local.type.words);
@@ -390,6 +410,7 @@ pub fn appendLiteral(self: *Checker, acc: u32, bytes: []const u8) Error!void {
 pub fn format(self: *Checker, dst: u32, src: u32, t: *Type, line: u32) Error!void {
     switch (t.tag) {
         .row => return self.d.fail(line, "a whole row cannot be put in a text yet; use its items", .{}),
+        .list, .table => return self.d.fail(line, "a whole {s} cannot be put in a text; go through it with `each`", .{if (t.tag == .list) "list" else "table"}),
         .real => {
             const width = try self.slots(1);
             try self.setConst(width, t.bits);

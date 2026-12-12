@@ -439,14 +439,56 @@ itself. It never turns X- into another language, and it uses no LLVM for X- prog
 
 **Builds:** `task` with `change` and `take` parameters, recursion, `need` and `promise`,
 whole, natural and real kinds, `truth`, `text`, limited kinds, records, choices, rows,
-`maybe`, fixed values at the top of a file, `when`,
-`each` (`thru`, `upto`), `during`, `forever`, `stop`, `skip`, `choose`, `else` failures with
+`maybe`, lists and tables, fixed values at the top of a file, `when`,
+`each` (`thru`, `upto`, `in`), `during`, `forever`, `stop`, `skip`, `choose`, `else` failures with
 `check`, `attempt` and `fail`, `copy`, `move`, `public task`, `foreign` and `raw`.
 
 **Rows.** `row[8] of whole[0]` makes a row of eight items, each starting at 0. Items are
 `r#0` to `r#7`, and `r.size` is 8. A fixed item number outside the row does not compile;
 any other one is checked while running. An item number worked out by a task or a sum goes
 in brackets: `r#(i + 1)`. A row holds at most 4096 values.
+
+**Lists.** `list of K` grows as needed. Write one as `{1, 2, 3}`, or `{}` where the kind is
+known: `{} -> flex names ~ list of text`. Items are `xs#0` up to `xs#(xs.size - 1)`.
+
+| Written | Does |
+|---|---|
+| `xs.add[v]` | puts `v` at the end |
+| `xs.insert[at, v]` | puts `v` before the item at `at`; `xs.size` means the end |
+| `xs.remove[at]` | takes the item out and gives it |
+| `xs.sort[]` | smallest first; lists of numbers or texts only |
+| `xs.slice[from, count]` | a new list copied from part of this one |
+| `words.join[between]` | one text made from a list of text |
+| `text.split[t, by]` | the pieces of `t` between each `by`; an empty `by` gives each character |
+
+**Tables.** `table of K to V` looks values up by a key, which is a number or a text. It
+starts as `{}`.
+
+| Written | Does |
+|---|---|
+| `v -> t#key`, `t.put[key, v]` | sets the value of `key`, adding the key if needed |
+| `t#key` | the value; halts if the key is not there |
+| `t.has[key]` | whether the key is there |
+| `t.find[key]` | `maybe V`, a copy of the value; not for values that hold lists or tables |
+| `t.remove[key]` | takes the key out; `yes` if it was there |
+| `t.keys[]` | a new list of the keys, in no promised order |
+| `t.size` | how many keys |
+
+Table hashing is not seeded, so someone who chooses the keys can make a table slow. Keep
+that in mind before using one for keys that arrive from strangers.
+
+**Going through.** `each x in items` visits a row, a list, or the keys of a table. `x` is
+looked at where it is and cannot be changed; to change items, loop over their numbers.
+
+**A list or table has one owner.** `copy` copies everything inside, however deep, and
+`move` hands it over. A record or choice that holds one follows the same rule. While
+something is looking inside a list or table (a loop over it, an item passed to a task, a
+name bound from inside it with `choose` or `attempt`), it cannot change: such a program
+does not compile.
+
+Records and choices may hold lists of themselves (`record Node` with `kids ~ list of Node`),
+which is how trees are built. A whole list or table cannot be put in a text, nor cross into
+a DLL or a `foreign` task.
 
 **Libraries**, each named with `use` at the top of the file:
 
@@ -526,8 +568,8 @@ row of `whole` and `natural`, and give back a number, `truth` or `text`. A given
 is copied and the library's own memory is not freed. A wrong declaration can crash the
 program: the compiler cannot check it. A missing function stops the program as it starts.
 
-**Not yet:** lists, tables, `each item in`, several files, skills, generics,
-method-style calls, doing things at once, `address`, GPU tasks, and other
+**Not yet:** several files, skills, generics,
+calling your own tasks with `.`, doing things at once, `address`, GPU tasks, and other
 libraries. The compiler says so when a program uses one.
 
 **Differences from the design:** every contract and limit is checked while running, except
@@ -557,8 +599,18 @@ Decimals were timed later, on 12 December 2026, best of seven: `reals` (about 26
 steps of decimal arithmetic in a loop) took 89 ms in X- and 56 ms in Rust. The optimiser
 keeps decimals in the decimal registers, and every result is still checked to be finite.
 
+Lists and tables were timed the same day, best of seven, on programs added for them:
+
+| Program | Work | X- | Rust |
+|---|---|---|---|
+| `lists` | a million items grown, read 40 million times, then sorted | 88 ms | 80 ms |
+| `tables` | 500,000 keys added, then 5 million lookups and reads | 119 ms | 206 ms |
+
+The `tables` figures are not a like-for-like win: Rust's standard table uses a seeded hash
+that resists chosen keys, and X-'s simpler one does not.
+
 These programs cannot show how X- does on large arrays, where Rust can process several
-items per instruction, and rows have not been timed. Tasks are not yet inlined into their
+items per instruction. Tasks are not yet inlined into their
 callers, and a task with more than 8192 values is left unoptimised.
 
 ## 17. Still to decide

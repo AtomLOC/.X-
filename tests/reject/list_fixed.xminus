@@ -1,0 +1,5 @@
+\\ ! is not flexible
+task main
+    {1} -> new a
+    a.add[2]
+/task

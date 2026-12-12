@@ -1,0 +1,7 @@
+\\ ! something is still looking inside it
+task main
+    {1} -> flex a
+    each x in a
+        a.add[x]
+    /each
+/task

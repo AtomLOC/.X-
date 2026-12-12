@@ -1,7 +1,9 @@
 //! The parsed program.
 
 /// A kind as written: a name, or `row[len] of elem`.
-pub const TypeRef = struct { name: []const u8, line: u32, row: ?*const Row = null, maybe: ?*const TypeRef = null };
+pub const TypeRef = struct { name: []const u8, line: u32, row: ?*const Row = null, maybe: ?*const TypeRef = null, list: ?*const TypeRef = null, table: ?*const Table = null };
+
+pub const Table = struct { key: TypeRef, value: TypeRef };
 
 pub const Row = struct { len: u64, elem: TypeRef };
 
@@ -31,6 +33,8 @@ pub const Expr = struct {
         real: f64,
         /// The empty `maybe`.
         none,
+        /// `{a, b}`
+        list: []const *Expr,
         truth: bool,
         text: []const Part,
         name: []const u8,
@@ -69,6 +73,8 @@ pub const Stmt = struct {
         need: *Expr,
         when: struct { arms: []const WhenArm, otherwise: ?[]const Stmt },
         each: struct { name: []const u8, from: *Expr, inclusive: bool, to: *Expr, body: []const Stmt },
+        /// `each name in source`: over a row, list or table.
+        each_in: struct { name: []const u8, source: *Expr, body: []const Stmt },
         during: struct { condition: *Expr, body: []const Stmt },
         forever: []const Stmt,
         choose: struct { subject: *Expr, arms: []const ChooseArm, otherwise: ?[]const Stmt },

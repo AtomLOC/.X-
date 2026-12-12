@@ -67,6 +67,29 @@ pub fn addLocal(self: *Checker, name: []const u8, t: *Type, how: How, line: u32)
     return @intCast(self.f.locals.items.len - 1);
 }
 
+/// Note that a list or table inside this local is being looked into until the
+/// statement ends.
+pub fn lock(self: *Checker, local: u32) Error!void {
+    try self.f.locks.append(self.arena, local);
+}
+
+/// Refuse to change a local that was locked before `mark`.
+pub fn unlocked(self: *Checker, local: u32, mark: usize, line: u32) Error!void {
+    for (self.f.locks.items[0..mark]) |held| {
+        if (held == local)
+            return self.d.fail(line, "`{s}` cannot change here: something is still looking inside it", .{self.f.locals.items[local].name});
+    }
+}
+
+/// The value of a place that holds a list or table, looked at without copying.
+/// Its owner is locked, and nothing releases what is returned.
+pub fn borrowPlace(self: *Checker, p: Place) Error!Value {
+    const v: Value = .{ .slot = try self.slots(p.type.words), .type = p.type };
+    try self.loadRaw(p, v.slot);
+    try self.lock(p.local);
+    return v;
+}
+
 pub fn usable(self: *Checker, i: u32, line: u32) Error!Local {
     const local = self.f.locals.items[i];
     if (local.moved != 0)
@@ -88,6 +111,8 @@ pub fn place(self: *Checker, e: *const ast.Expr) Error!?Place {
         .field => |f| {
             if (f.base.data == .name and self.find(f.base.data.name) == null and self.types_by_name.contains(f.base.data.name)) return null;
             var base = try self.place(f.base) orelse return null;
+            // `.size` of anything but a record is worked out, not stored.
+            if (base.type.tag != .record and std.mem.eql(u8, f.name, "size")) return null;
             const field = try self.fieldOf(base.type, f.name, e.line);
             base.offset += field.offset;
             base.type = field.type;
@@ -97,7 +122,7 @@ pub fn place(self: *Checker, e: *const ast.Expr) Error!?Place {
             const base = try self.place(x.base) orelse return null;
             // An item of a text is made when read; it is not stored anywhere.
             if (base.type.tag == .text) return null;
-            return try self.item(base, x.at, e.line);
+            return try self.item(base, x.at, e.line, false);
         },
         else => return null,
     }
@@ -105,8 +130,27 @@ pub fn place(self: *Checker, e: *const ast.Expr) Error!?Place {
 
 /// The place of one item of a row. Outside the row is a compile error when the
 /// number is fixed, and a halt when it is only known while running.
-pub fn item(self: *Checker, base: Place, at: *const ast.Expr, line: u32) Error!Place {
-    if (base.type.tag != .row) return self.d.fail(line, "`#` needs a row, not `{s}`; lists are not built yet", .{base.type.name});
+pub fn item(self: *Checker, base: Place, at: *const ast.Expr, line: u32, make: bool) Error!Place {
+    if (base.type.tag == .list or base.type.tag == .table) {
+        // The index may not change the list while its address is being worked out.
+        try self.lock(base.local);
+        const table = base.type.tag == .table;
+        if (!table) {
+            if (try self.constant(at)) |n| {
+                if (n < 0) return self.d.fail(line, "item {d} is outside a list; the first is item 0", .{n});
+            }
+        }
+        const key = try self.value(at, if (table) base.type.key.? else null, .borrow);
+        if (!table and !key.type.isInt()) return self.d.fail(line, "an item number is a whole number, not `{s}`", .{key.type.name});
+        _ = try self.usable(base.local, line);
+        var out = base;
+        out.indirect = true;
+        out.offset = 0;
+        out.type = if (table) base.type.entry.?.fields[1].type else base.type.elem.?;
+        out.slot = if (table) try self.tableItem(base, key, make, line) else try self.listItem(base, key.slot, line);
+        return out;
+    }
+    if (base.type.tag != .row) return self.d.fail(line, "`#` needs a row, list or table, not `{s}`", .{base.type.name});
     const elem = base.type.elem.?;
     const len = base.type.len;
     var out = base;

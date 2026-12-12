@@ -104,6 +104,8 @@ pub const Function = struct {
     result_local: ?usize = null,
     /// How many `raw` blocks surround the line being checked.
     raw_depth: u32 = 0,
+    /// Locals whose list or table is being looked into, so must not change yet.
+    locks: std.ArrayList(u32) = .empty,
 };
 
 pub const Constant = struct { value: *const ast.Expr, type: ?*Type };
@@ -122,6 +124,13 @@ pub const Checker = struct {
     strings: std.ArrayList(ir.Str) = .empty,
     string_index: std.StringHashMapUnmanaged(u32) = .empty,
     rows: std.ArrayList(*Type) = .empty,
+    /// The list and table kinds made so far, and the entry records of tables.
+    lists: std.ArrayList(*Type) = .empty,
+    entries: std.ArrayList(*Type) = .empty,
+    /// The small tasks written for lists and tables, and where their numbers start.
+    helpers: std.StringHashMapUnmanaged(u32) = .empty,
+    helper_funcs: std.ArrayList(ir.Func) = .empty,
+    helper_base: u32 = 0,
     laid_out: bool = false,
     optimise: bool = true,
     library: bool = false,
@@ -138,6 +147,24 @@ pub const Checker = struct {
     pub const declare = declare_file.declare;
     pub const declareFields = declare_file.declareFields;
     pub const layout = declare_file.layout;
+
+    pub const listType = declare_file.listType;
+    pub const tableType = declare_file.tableType;
+
+    // ───────── check/containers.zig ─────────
+    const containers_file = @import("check/containers.zig");
+    pub const ownContainer = containers_file.ownContainer;
+    pub const listItem = containers_file.listItem;
+    pub const tableItem = containers_file.tableItem;
+    pub const listSize = containers_file.listSize;
+    pub const tableSize = containers_file.tableSize;
+    pub const itemsOf = containers_file.itemsOf;
+    pub const wordOf = containers_file.wordOf;
+    pub const knownMethod = containers_file.knownMethod;
+    pub const methodArgs = containers_file.methodArgs;
+    pub const changingMethod = containers_file.changingMethod;
+    pub const lookingMethod = containers_file.lookingMethod;
+    pub const literalList = containers_file.literalList;
 
     // ───────── check/foreign.zig ─────────
     const foreign_file = @import("check/foreign.zig");
@@ -175,6 +202,9 @@ pub const Checker = struct {
     // ───────── check/places.zig ─────────
     const places_file = @import("check/places.zig");
     pub const find = places_file.find;
+    pub const lock = places_file.lock;
+    pub const unlocked = places_file.unlocked;
+    pub const borrowPlace = places_file.borrowPlace;
     pub const addLocal = places_file.addLocal;
     pub const usable = places_file.usable;
     pub const place = places_file.place;
@@ -220,6 +250,8 @@ pub const Checker = struct {
     pub const recordValue = calls_file.recordValue;
     pub const variant = calls_file.variant;
     pub const rootName = calls_file.rootName;
+    pub const staticType = calls_file.staticType;
+    pub const methodValue = calls_file.methodValue;
     pub const invoke = calls_file.invoke;
     pub const failingCall = calls_file.failingCall;
     pub const take = calls_file.take;
@@ -227,6 +259,7 @@ pub const Checker = struct {
     // ───────── check/stmt.zig ─────────
     const stmt_file = @import("check/stmt.zig");
     pub const attemptMaybe = stmt_file.attemptMaybe;
+    pub const eachItem = stmt_file.eachItem;
     pub const promises = stmt_file.promises;
     pub const leave = stmt_file.leave;
     pub const writeResult = stmt_file.writeResult;
@@ -249,7 +282,7 @@ pub const Checker = struct {
 
     // ───────────────────────── whole program ─────────────────────────
 
-    fn finish(self: *Checker) Error!ir.Func {
+    pub fn finish(self: *Checker) Error!ir.Func {
         const f = self.f;
         const result = if (self.optimise)
             try optimize.run(self.arena, f.code.items, f.nslots, f.nparams, f.nlabels)
@@ -339,10 +372,13 @@ pub const Checker = struct {
         } else if (!self.library) return self.d.fail(1, "a program needs a `task main`", .{});
 
         const count = program.tasks.len + @intFromBool(!self.library);
-        const funcs = try self.arena.alloc(ir.Func, count);
+        self.helper_base = @intCast(count);
+        var funcs = try self.arena.alloc(ir.Func, count);
         for (program.tasks, funcs[0..program.tasks.len]) |node, *out| out.* = try self.task(self.tasks.get(node.name).?);
         if (!self.library) funcs[program.tasks.len] = try self.start(main_task.?, check_leaks);
         const public: []const ir.Export = if (self.library) try self.exports(program) else &.{};
+        if (self.helper_funcs.items.len != 0)
+            funcs = try std.mem.concat(self.arena, ir.Func, &.{ funcs, self.helper_funcs.items });
 
         return .{
             .funcs = funcs.ptr,

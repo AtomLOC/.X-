@@ -37,7 +37,62 @@ const Callee = union(enum) {
     library: struct { name: []const u8, task: []const u8 },
     some,
     foreign: *ForeignInfo,
+    /// `value.name[...]` on a list or table.
+    method: struct { base: *const ast.Expr, name: []const u8 },
 };
+
+/// The kind a name, field or item will have, without working anything out.
+pub fn staticType(self: *Checker, e: *const ast.Expr) ?*Type {
+    switch (e.data) {
+        .name => |name| {
+            const i = self.find(name) orelse return null;
+            return self.f.locals.items[i].type;
+        },
+        .field => |f| {
+            const base = self.staticType(f.base) orelse return null;
+            if (base.tag != .record) return null;
+            for (base.fields) |field| {
+                if (std.mem.eql(u8, field.name, f.name)) return field.type;
+            }
+            return null;
+        },
+        .index => |x| {
+            const base = self.staticType(x.base) orelse return null;
+            return switch (base.tag) {
+                .row, .list => base.elem,
+                .table => base.entry.?.fields[1].type,
+                else => null,
+            };
+        },
+        else => return null,
+    }
+}
+
+/// A method call. Null when it changes its value and gives nothing back.
+pub fn methodValue(self: *Checker, base: *const ast.Expr, name: []const u8, args: []const ast.Arg, line: u32) Error!?Value {
+    const containers = @import("containers.zig");
+    // Locks held before this call, which a change must not disturb.
+    const mark = self.f.locks.items.len;
+    if (self.staticType(base)) |t| {
+        try self.knownMethod(t, name, args, line);
+        const changing = containers.changes(name) or (t.tag == .table and std.mem.eql(u8, name, "remove"));
+        const values = try self.methodArgs(t, name, args);
+        const p = try self.place(base) orelse return self.d.fail(line, "`{s}` needs a name to work on", .{name});
+        if (!changing) return try self.lookingMethod(p.type, try self.wordOf(p), name, values, line);
+        const local = self.f.locals.items[p.local];
+        if (local.how != .flex and local.how != .change_param)
+            return self.d.fail(line, "`{s}` is not flexible, so it cannot change", .{local.name});
+        if (self.f.promise_limit != null) return self.d.fail(line, "changing a value is not allowed in a promise", .{});
+        try self.unlocked(p.local, mark, line);
+        return self.changingMethod(p, name, values, line);
+    }
+    // On a value with no name, only looking makes sense.
+    const v = try self.value(base, null, .borrow);
+    try self.knownMethod(v.type, name, args, line);
+    if (containers.changes(name)) return self.d.fail(line, "give the {s} a name before changing it", .{v.type.name});
+    const values = try self.methodArgs(v.type, name, args);
+    return try self.lookingMethod(v.type, v.slot, name, values, line);
+}
 
 pub fn callee(self: *Checker, target: *const ast.Expr) Error!Callee {
     switch (target.data) {
@@ -66,8 +121,9 @@ pub fn callee(self: *Checker, target: *const ast.Expr) Error!Callee {
                     return .{ .library = .{ .name = base, .task = f.name } };
                 }
                 if (self.types_by_name.get(base)) |t| return .{ .variant = .{ .type = t, .name = f.name } };
+                return self.d.fail(target.line, "there is nothing called `{s}` here", .{base});
             }
-            return self.d.fail(target.line, "calling a task with `.` is not supported by this compiler yet; write `{s}[value, ...]`", .{f.name});
+            return .{ .method = .{ .base = f.base, .name = f.name } };
         },
         else => return self.d.fail(target.line, "this cannot be called", .{}),
     }
@@ -85,6 +141,8 @@ pub fn callValue(self: *Checker, e: *const ast.Expr) Error!Value {
         .some => return self.d.fail(e.line, "`some[...]` takes one value", .{}),
         .foreign => |t| return (try self.callForeign(t, c.args, e.line)) orelse
             self.d.fail(e.line, "`{s}` gives nothing back", .{t.node.name}),
+        .method => |m| return (try self.methodValue(m.base, m.name, c.args, e.line)) orelse
+            self.d.fail(e.line, "`{s}` gives nothing back", .{m.name}),
         .task => |t| {
             if (t.errs != null) return self.d.fail(e.line, "`{s}` can fail; use `check` or `attempt`", .{t.node.name});
             const gives = t.gives orelse return self.d.fail(e.line, "`{s}` gives nothing back", .{t.node.name});
@@ -189,11 +247,13 @@ pub fn invoke(self: *Checker, t: *TaskInfo, args: []const ast.Arg, line: u32) Er
             },
             .change => {
                 if (self.f.promise_limit != null) return self.d.fail(line, "changing a value is not allowed in a promise", .{});
+                const locks_before = self.f.locks.items.len;
                 const p = try self.place(arg.value) orelse return self.d.fail(line, "`change` needs a name or a field", .{});
                 const local = self.f.locals.items[p.local];
                 if (local.how != .flex and local.how != .change_param)
                     return self.d.fail(line, "`{s}` is not flexible, so it cannot be changed", .{local.name});
                 if (p.type != param.type) return self.mismatch(p.type, param.type, line);
+                try self.unlocked(p.local, locks_before, line);
                 const pointer = try self.slots(1);
                 if (p.indirect) {
                     try self.emit(.{ .op = .addi, .dst = idx(pointer), .a = idx(p.slot), .imm = p.offset });

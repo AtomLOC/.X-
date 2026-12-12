@@ -42,6 +42,8 @@ pub fn declareGlobal(self: *Checker, name: []const u8, line: u32) Error!void {
 pub fn lookupType(self: *Checker, ref: ast.TypeRef) Error!*Type {
     if (ref.row) |row| return self.rowType(try self.lookupType(row.elem), row.len, ref.line);
     if (ref.maybe) |inner| return self.maybeType(try self.lookupType(inner.*), ref.line);
+    if (ref.list) |inner| return self.listType(try self.lookupType(inner.*), ref.line);
+    if (ref.table) |t| return self.tableType(try self.lookupType(t.key), try self.lookupType(t.value), ref.line);
     return self.types_by_name.get(ref.name) orelse
         self.d.fail(ref.line, "there is no kind called `{s}`", .{ref.name});
 }
@@ -64,6 +66,59 @@ pub fn rowType(self: *Checker, elem: *Type, len: u64, line: u32) Error!*Type {
     try self.rows.append(self.arena, t);
     // Sizes of records are known only once all of them are declared.
     if (self.laid_out) try self.layout(t, 0);
+    return t;
+}
+
+/// One kind for each item kind, so lists compare by pointer. A list is one word
+/// whatever it holds, so a record may hold a list of itself.
+pub fn listType(self: *Checker, elem: *Type, line: u32) Error!*Type {
+    for (self.lists.items) |t| {
+        if (t.tag == .list and t.elem == elem) return t;
+    }
+    const t = try self.arena.create(Type);
+    t.* = .{
+        .tag = .list,
+        .name = try std.fmt.allocPrint(self.arena, "list of {s}", .{elem.name}),
+        .line = line,
+        .elem = elem,
+        .holds = true,
+        .deep = true,
+    };
+    try self.lists.append(self.arena, t);
+    return t;
+}
+
+pub fn tableType(self: *Checker, key: *Type, value: *Type, line: u32) Error!*Type {
+    if (!(key.isInt() or key.tag == .text))
+        return self.d.fail(line, "a table key is a number or a text, not `{s}`", .{key.name});
+    for (self.lists.items) |t| {
+        if (t.tag == .table and t.key == key and t.entry.?.fields[1].type == value) return t;
+    }
+    const entry = try self.arena.create(Type);
+    const fields = try self.arena.alloc(types.Field, 2);
+    fields[0] = .{ .name = "key", .type = key, .offset = 0 };
+    fields[1] = .{ .name = "value", .type = value, .offset = 0 };
+    entry.* = .{
+        .tag = .record,
+        .name = try std.fmt.allocPrint(self.arena, "entry of {s} to {s}", .{ key.name, value.name }),
+        .line = line,
+        .fields = fields,
+        .layout = .waiting,
+    };
+    const t = try self.arena.create(Type);
+    t.* = .{
+        .tag = .table,
+        .name = try std.fmt.allocPrint(self.arena, "table of {s} to {s}", .{ key.name, value.name }),
+        .line = line,
+        .key = key,
+        .entry = entry,
+        .holds = true,
+        .deep = true,
+    };
+    try self.lists.append(self.arena, t);
+    if (self.laid_out) {
+        try self.layout(entry, 0);
+    } else try self.entries.append(self.arena, entry);
     return t;
 }
 
@@ -153,6 +208,7 @@ pub fn declare(self: *Checker, program: ast.Program) Error!void {
     self.laid_out = true;
     for (self.rows.items) |t| try self.layout(t, 0);
     for (self.maybes.items) |t| try self.layout(t, 0);
+    for (self.entries.items) |t| try self.layout(t, 0);
 
     for (program.tasks, 0..) |node, i| {
         try self.declareGlobal(node.name, node.line);
@@ -212,6 +268,7 @@ pub fn layout(self: *Checker, t: *Type, depth: u32) Error!void {
     if (depth > 64) return self.d.fail(t.line, "`{s}` is nested too deeply", .{t.name});
     t.layout = .working;
     var holds = false;
+    var deep = false;
     if (t.tag == .row) {
         const elem = t.elem.?;
         try self.layout(elem, depth + 1);
@@ -219,6 +276,7 @@ pub fn layout(self: *Checker, t: *Type, depth: u32) Error!void {
         if (words > max_value_words) return self.d.fail(t.line, "`{s}` is too large", .{t.name});
         t.words = @intCast(words);
         holds = elem.holds;
+        deep = elem.deep;
     } else if (t.tag == .record) {
         var words: u32 = 0;
         for (t.fields) |*field| {
@@ -226,6 +284,7 @@ pub fn layout(self: *Checker, t: *Type, depth: u32) Error!void {
             field.offset = words;
             words += field.type.words;
             holds = holds or field.type.holds;
+            deep = deep or field.type.deep;
             if (words > max_value_words) return self.d.fail(t.line, "`{s}` is too large", .{t.name});
         }
         t.words = words;
@@ -238,6 +297,7 @@ pub fn layout(self: *Checker, t: *Type, depth: u32) Error!void {
                 field.offset = words;
                 words += field.type.words;
                 holds = holds or field.type.holds;
+                deep = deep or field.type.deep;
                 if (words > max_value_words) return self.d.fail(t.line, "`{s}` is too large", .{t.name});
             }
             widest = @max(widest, words);
@@ -245,6 +305,7 @@ pub fn layout(self: *Checker, t: *Type, depth: u32) Error!void {
         t.words = widest;
     }
     t.holds = holds;
+    t.deep = deep;
     t.layout = .done;
 }
 

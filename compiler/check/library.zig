@@ -20,7 +20,7 @@ const Name = enum {
     sqrt, floor, ceil, round, abs, min, max, pow, sin, cos, tan, atan2, log, exp, pi, random, seed,
     @"and", @"or", xor, not, left, right,
     arg_count, arg, exit,
-    slice, find, upper, lower, whole, real, code, letter,
+    slice, find, upper, lower, whole, real, code, letter, split,
     read,
 };
 
@@ -130,7 +130,7 @@ fn shapeOf(which: Name) Shape {
         .arg_count => .{ .library = "program", .count = 0 },
         .arg, .exit => .{ .library = "program", .count = 1 },
         .upper, .lower, .whole, .real, .code, .letter => .{ .library = "text", .count = 1 },
-        .find => .{ .library = "text", .count = 2 },
+        .find, .split => .{ .library = "text", .count = 2 },
         .slice => .{ .library = "text", .count = 3 },
         .read => .{ .library = "screen", .count = 0 },
     };
@@ -349,6 +349,11 @@ pub fn libraryTask(self: *Checker, library: []const u8, name: []const u8, args: 
         .letter => {
             const n = try wholeArg(self, args[0].value);
             return try optionalText(self, .text_letter, &.{n}, line);
+        },
+        .split => {
+            const v = try self.value(args[0].value, &types.text, .borrow);
+            const at = try self.value(args[1].value, &types.text, .borrow);
+            return try routineValue(self, .split, &.{ v.slot, at.slot }, try self.listType(&types.text, line));
         },
         .whole, .real => {
             const v = try self.value(args[0].value, &types.text, .borrow);

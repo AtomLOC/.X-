@@ -1,0 +1,9 @@
+\\ ! halt: table_missing.xminus:8: the table has no such key
+\\ exit 70
+use screen
+task main
+    {} -> flex t ~ table of text to whole
+    1 -> t#"a"
+    "b" -> new b
+    screen.say["{t#b}"]
+/task

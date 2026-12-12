@@ -1,0 +1,9 @@
+\\ ! something is still looking inside it
+task more[change a ~ list of list of whole] gives whole
+    a.add[{}]
+    give 0
+/task
+task main
+    {{1}} -> flex a
+    a#(more[change a])#0 -> new x
+/task

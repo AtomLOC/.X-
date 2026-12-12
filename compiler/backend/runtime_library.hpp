@@ -834,7 +834,258 @@
         a.leave_ret();
     }
 
+    // ───────────────────────── lists and tables ─────────────────────────
+
+    // block(rcx = bytes) -> rax = that many zeroed bytes
+    void block_routines() {
+        if (used_lib[L_BLOCK]) {
+            uint32_t failed = a.new_label();
+            lib_enter(L_BLOCK);
+            a.mov(R8, RCX);
+            a.rip_load(RCX, Fixup::Data, kHeapSlot);
+            a.mov_imm(RDX, 8);  // zeroed
+            a.call_import(kHeapAlloc);
+            a.test_self(RAX);
+            a.jcc(E, failed);
+            a.rip_load(RCX, Fixup::Data, kLiveSlot);
+            a.bytes({0x48, 0xFF, 0xC1});  // inc rcx
+            a.rip_store(Fixup::Data, kLiveSlot, RCX);
+            a.leave_ret();
+            a.bind(failed);
+            halt_call(0, "out of memory", oom);
+        }
+        if (used_lib[L_BLOCK_FREE]) {
+            uint32_t done = a.new_label();
+            lib_enter(L_BLOCK_FREE);
+            a.test_self(RCX);
+            a.jcc(E, done);
+            a.mov(R8, RCX);
+            a.rip_load(RCX, Fixup::Data, kHeapSlot);
+            a.bytes({0x31, 0xD2});  // xor edx, edx
+            a.call_import(kHeapFree);
+            a.rip_load(RAX, Fixup::Data, kLiveSlot);
+            a.bytes({0x48, 0xFF, 0xC8});  // dec rax
+            a.rip_store(Fixup::Data, kLiveSlot, RAX);
+            a.bind(done);
+            a.leave_ret();
+        }
+    }
+
+    // hash(rcx = text) -> rax
+    void hash_routine() {
+        uint32_t loop = a.new_label(), done = a.new_label();
+        lib_enter(L_HASH);
+        a.load(R8, RCX, 8);
+        a.lea(RCX, RCX, 16);
+        a.mov_imm(RAX, static_cast<int64_t>(0xCBF29CE484222325ull));
+        a.mov_imm(R9, 0x100000001B3ll);
+        a.bind(loop);
+        a.test_reg(R8);
+        a.jcc(E, done);
+        a.bytes({0x0F, 0xB6, 0x11});  // movzx edx, byte [rcx]
+        a.bytes({0x48, 0x31, 0xD0});  // xor rax, rdx
+        a.imul(RAX, R9);
+        a.bytes({0x48, 0xFF, 0xC1});  // inc rcx
+        a.bytes({0x49, 0xFF, 0xC8});  // dec r8
+        a.jmp(loop);
+        a.bind(done);
+        a.mov(RDX, RAX);
+        a.shift(5, RDX, 32);
+        a.rr(0x33, RAX, RDX);
+        a.leave_ret();
+    }
+
+    // join(rcx = list of texts or 0, rdx = text between) -> rax = one text
+    void join_routine() {
+        uint32_t sum = a.new_label(), summed = a.new_label(), loop = a.new_label(), first = a.new_label(), done = a.new_label(), empty = a.new_label();
+        lib_enter(L_JOIN);
+        keep_string_registers();
+        a.store(RBP, -8, RCX);
+        a.store(RBP, -16, RDX);
+        a.test_self(RCX);
+        a.jcc(E, empty);
+        a.load(R9, RCX, 0);
+        a.test_reg(R9);
+        a.jcc(E, empty);
+        zero_eax();
+        a.bytes({0x45, 0x31, 0xD2});  // xor r10d, r10d
+        a.bind(sum);
+        a.rr(0x3B, R10, R9);
+        a.jcc(AE, summed);
+        a.mov(R11, R10);
+        a.shift(4, R11, 3);
+        a.rr(0x03, R11, RCX);
+        a.load(R11, R11, 16);
+        a.mem(0x03, RAX, R11, 8);
+        a.bytes({0x49, 0xFF, 0xC2});  // inc r10
+        a.jmp(sum);
+        a.bind(summed);
+        a.mov(R8, R9);
+        a.bytes({0x49, 0xFF, 0xC8});  // dec r8
+        a.load(RDX, RBP, -16);
+        a.load(RDX, RDX, 8);
+        a.imul(R8, RDX);
+        a.rr(0x03, RAX, R8);
+        a.mov(RCX, RAX);
+        a.call(rt(kAlloc));
+        a.store(RBP, -24, RAX);
+        a.lea(RDI, RAX, 16);
+        a.bytes({0x45, 0x31, 0xD2});
+        a.load(R8, RBP, -8);
+        a.load(R9, R8, 0);
+        a.bind(loop);
+        a.rr(0x3B, R10, R9);
+        a.jcc(AE, done);
+        a.test_reg(R10);
+        a.jcc(E, first);
+        a.load(RSI, RBP, -16);
+        a.load(RCX, RSI, 8);
+        a.with_imm(0, RSI, 16);
+        a.bytes({0xF3, 0xA4});  // rep movsb
+        a.bind(first);
+        a.mov(RSI, R10);
+        a.shift(4, RSI, 3);
+        a.rr(0x03, RSI, R8);
+        a.load(RSI, RSI, 16);
+        a.load(RCX, RSI, 8);
+        a.with_imm(0, RSI, 16);
+        a.bytes({0xF3, 0xA4});
+        a.bytes({0x49, 0xFF, 0xC2});
+        a.jmp(loop);
+        a.bind(done);
+        a.load(RAX, RBP, -24);
+        return_with_string_registers();
+        a.bind(empty);
+        a.bytes({0x31, 0xC9});  // xor ecx, ecx
+        a.call(rt(kAlloc));
+        return_with_string_registers();
+    }
+
+    // split(rcx = text, rdx = separator) -> rax = a new list of the pieces.
+    // An empty separator gives each character.
+    void split_routine() {
+        uint32_t cut = a.new_label(), count = a.new_label(), fill = a.new_label(), some = a.new_label();
+        lib_enter(L_SPLIT);
+        keep_string_registers();
+        a.store(RBP, -8, RCX);
+        a.store(RBP, -16, RDX);
+        a.store_imm(RBP, -48, 0);  // pieces
+        a.store_imm(RBP, -40, 0);  // where the next one starts
+        a.load(RAX, RDX, 8);
+        a.load(R8, RCX, 8);
+        a.rr(0x0B, RAX, R8);  // or
+        a.jcc(NE, some);
+        zero_eax();  // no characters to give
+        return_with_string_registers();
+        a.bind(some);
+        a.bind(count);
+        a.call(cut);
+        a.load(RCX, RBP, -48);
+        a.bytes({0x48, 0xFF, 0xC1});  // inc rcx
+        a.store(RBP, -48, RCX);
+        a.store(RBP, -40, RDX);
+        a.test_reg(R11);
+        a.jcc(NE, count);
+
+        a.load(RCX, RBP, -48);
+        a.with_imm(0, RCX, 2);
+        a.shift(4, RCX, 3);
+        a.call(lib(L_BLOCK));
+        a.store(RBP, -24, RAX);
+        a.load(RCX, RBP, -48);
+        a.store(RAX, 0, RCX);
+        a.store(RAX, 8, RCX);
+        a.store_imm(RBP, -40, 0);
+        a.store_imm(RBP, -32, 0);  // pieces made
+        a.bind(fill);
+        a.call(cut);
+        a.store(RBP, -56, RAX);
+        a.store(RBP, -80, RDX);
+        a.mov(RCX, RAX);
+        a.mem(0x2B, RCX, RBP, -40);
+        a.call(rt(kAlloc));
+        a.lea(RDI, RAX, 16);
+        a.load(RSI, RBP, -8);
+        a.with_imm(0, RSI, 16);
+        a.mem(0x03, RSI, RBP, -40);
+        a.load(RCX, RBP, -56);
+        a.mem(0x2B, RCX, RBP, -40);
+        a.bytes({0xF3, 0xA4});
+        a.load(RCX, RBP, -32);
+        a.mov(RDX, RCX);
+        a.shift(4, RDX, 3);
+        a.mem(0x03, RDX, RBP, -24);
+        a.store(RDX, 16, RAX);
+        a.bytes({0x48, 0xFF, 0xC1});
+        a.store(RBP, -32, RCX);
+        a.load(RAX, RBP, -80);
+        a.store(RBP, -40, RAX);
+        a.mem(0x3B, RCX, RBP, -48);
+        a.jcc(B, fill);
+        a.load(RAX, RBP, -24);
+        return_with_string_registers();
+
+        // cut: the piece from [rbp-40] ends at rax, the next starts at rdx,
+        // and r11 says whether there is a next one.
+        uint32_t each = a.new_label(), eaten = a.new_label(), search = a.new_label(), found = a.new_label(), none = a.new_label();
+        a.bind(cut);
+        a.load(R9, RBP, -8);
+        a.load(R10, R9, 8);
+        a.with_imm(0, R9, 16);
+        a.load(RDX, RBP, -16);
+        a.load(R8, RDX, 8);
+        a.load(RAX, RBP, -40);
+        a.test_reg(R8);
+        a.jcc(NE, search);
+        a.bytes({0x48, 0xFF, 0xC0});  // inc rax
+        a.bind(each);
+        a.rr(0x3B, RAX, R10);
+        a.jcc(AE, eaten);
+        a.mov(RCX, R9);
+        a.rr(0x03, RCX, RAX);
+        a.bytes({0x0F, 0xB6, 0x09});  // movzx ecx, byte [rcx]
+        a.bytes({0x81, 0xE1, 0xC0, 0, 0, 0});
+        a.bytes({0x81, 0xF9, 0x80, 0, 0, 0});
+        a.jcc(NE, eaten);
+        a.bytes({0x48, 0xFF, 0xC0});
+        a.jmp(each);
+        a.bind(eaten);
+        a.mov(RDX, RAX);
+        a.bytes({0x45, 0x31, 0xDB});  // xor r11d, r11d
+        a.rr(0x3B, RAX, R10);
+        a.bytes({0x41, 0x0F, 0x92, 0xC3});  // setb r11b
+        a.byte(0xC3);
+        a.bind(search);
+        a.mov(RCX, RAX);
+        a.rr(0x03, RCX, R8);
+        a.rr(0x3B, RCX, R10);
+        a.jcc(A, none);
+        a.mov(RSI, R9);
+        a.rr(0x03, RSI, RAX);
+        a.load(RDI, RBP, -16);
+        a.with_imm(0, RDI, 16);
+        a.mov(RCX, R8);
+        a.bytes({0xF3, 0xA6});  // repe cmpsb
+        a.jcc(E, found);
+        a.bytes({0x48, 0xFF, 0xC0});
+        a.jmp(search);
+        a.bind(found);
+        a.mov(RDX, RAX);
+        a.rr(0x03, RDX, R8);
+        a.bytes({0x41, 0xBB, 1, 0, 0, 0});  // mov r11d, 1
+        a.byte(0xC3);
+        a.bind(none);
+        a.mov(RAX, R10);
+        a.mov(RDX, R10);
+        a.bytes({0x45, 0x31, 0xDB});
+        a.byte(0xC3);
+    }
+
     void library_routines() {
+        block_routines();
+        if (used_lib[L_HASH]) hash_routine();
+        if (used_lib[L_JOIN]) join_routine();
+        if (used_lib[L_SPLIT]) split_routine();
         if (used_lib[L_TEXT_SIZE]) text_size_routine();
         if (used_lib[L_TEXT_SLICE]) text_slice_routine();
         if (used_lib[L_TEXT_FIND]) text_find_routine();

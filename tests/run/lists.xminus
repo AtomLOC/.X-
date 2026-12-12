@@ -1,0 +1,182 @@
+\\ Lists: literals, methods, ownership, nesting and records that hold them.
+\\ > empty 0 0
+\\ > 7 5 3 9 1 size 5 last 1
+\\ > removed 5 left 4
+\\ > sorted 1 3 7 9
+\\ > slice 2 3 7
+\\ > words b,c,a then a,b,c
+\\ > copy a,b,c! and a,b,c
+\\ > moved 4
+\\ > grid 2 3 99 1
+\\ > big 100000 5000050000
+\\ > sorted big yes
+\\ > reals -1.5 0.5 2.5
+\\ > naturals 2 18446744073709551615
+\\ > team zed: ann bo cy, team yan: dee
+\\ > total 3
+\\ > given 1 4 9
+\\ > split [a] [b] [] [c] | x-y-z
+\\ > letters h é 中
+\\ > row 6
+\\ > points 2 Point[x = 1, y = 2] 12
+\\ > maybe 3 none
+use screen
+use math
+
+record Point
+    x ~ whole
+    y ~ whole
+/record
+
+record Team
+    name ~ text
+    members ~ list of text
+/record
+
+task squares[n ~ whole] gives list of whole
+    {} -> flex out ~ list of whole
+    each i in 1 thru n
+        out.add[i * i]
+    /each
+    give out
+/task
+
+task grow[change xs ~ list of whole, by ~ whole]
+    each i in 0 upto by
+        xs.add[i]
+    /each
+/task
+
+task total[xs ~ list of whole] gives whole
+    0 -> flex sum
+    each x in xs
+        sum + x -> sum
+    /each
+    give sum
+/task
+
+task swallow[take xs ~ list of whole] gives whole
+    give xs.size
+/task
+
+task maybe_size[m ~ maybe list of whole] gives text
+    attempt m -> new xs
+        give "{xs.size}"
+    failed
+        give "none"
+    /attempt
+/task
+
+task main
+    {} -> new nothing ~ list of whole
+    screen.say["empty {nothing.size} {total[nothing]}"]
+
+    {5, 3, 9} -> flex xs
+    xs.add[1]
+    xs.insert[0, 7]
+    screen.say["{xs#0} {xs#1} {xs#2} {xs#3} {xs#4} size {xs.size} last {xs#(xs.size - 1)}"]
+    xs.remove[1] -> new five
+    screen.say["removed {five} left {xs.size}"]
+    xs.sort[]
+    screen.say["sorted {xs#0} {xs#1} {xs#2} {xs#3}"]
+    xs.slice[1, 2] -> new mid
+    mid#0 + mid#1 -> new mid_sum
+    screen.say["slice {mid.size} {mid#0} {mid_sum - 3}"]
+
+    {"b", "c", "a"} -> flex words
+    "," -> new comma
+    words.join[comma] -> new before
+    words.sort[]
+    words.join[comma] -> new after
+    screen.say["words {before} then {after}"]
+    copy words -> flex other
+    "c!" -> other#2
+    other.join[comma] -> new changed
+    words.join[comma] -> new same
+    screen.say["copy {changed} and {same}"]
+
+    squares[4] -> flex big_one
+    move big_one -> new moved
+    screen.say["moved {moved.size}"]
+
+    {{1, 2}, {3}} -> flex grid
+    grid#1.add[99]
+    grid#0#0 -> new corner
+    screen.say["grid {grid.size} {grid#1#0} {grid#1#1} {corner}"]
+
+    {} -> flex many ~ list of whole
+    grow[change many, 100000]
+    each i in 0 upto many.size
+        100000 - i -> many#i
+    /each
+    screen.say["big {many.size} {total[many]}"]
+    many.sort[]
+    yes -> flex ordered
+    each i in 1 upto many.size
+        many#(i - 1) <= many#i and ordered -> ordered
+    /each
+    screen.say["sorted big {ordered}"]
+
+    {2.5, -1.5, 0.5} -> flex reals
+    reals.sort[]
+    screen.say["reals {reals#0} {reals#1} {reals#2}"]
+    18446744073709551615 -> new top ~ natural
+    2 -> new two ~ natural
+    {top, two} -> flex naturals
+    naturals.sort[]
+    screen.say["naturals {naturals#0} {naturals#1}"]
+
+    {} -> flex teams ~ list of Team
+    Team[name = "zed", members = {"ann", "bo"}] -> flex first
+    first.members.add["cy"]
+    teams.add[move first]
+    {"dee"} -> new more
+    teams.add[Team[name = "yan", members = copy more]]
+    "" -> flex report
+    each team in teams
+        " " -> new space
+        team.members.join[space] -> new names
+        when report is ""
+            "team {team.name}: {names}" -> report
+        otherwise
+            "{report}, team {team.name}: {names}" -> report
+        /when
+    /each
+    screen.say[report]
+    copy teams -> new spare
+    screen.say["total {spare#0.members.size}"]
+
+    squares[3] -> new given
+    screen.say["given {given#0} {given#1} {given#2}"]
+    need swallow[take squares[10]] is 10
+    squares[5] -> new doomed
+    need swallow[take doomed] is 5
+
+    "a,b,,c" -> new line
+    text.split[line, comma] -> new parts
+    "-" -> new dash
+    "x y z" -> new spaced
+    " " -> new blank
+    text.split[spaced, blank] -> new xyz
+    xyz.join[dash] -> new dashed
+    screen.say["split [{parts#0}] [{parts#1}] [{parts#2}] [{parts#3}] | {dashed}"]
+    "hé中" -> new greek
+    "" -> new none_at_all
+    text.split[greek, none_at_all] -> new letters
+    screen.say["letters {letters#0} {letters#1} {letters#2}"]
+
+    row[3] of whole[2] -> new three
+    0 -> flex row_sum
+    each v in three
+        row_sum + v -> row_sum
+    /each
+    screen.say["row {row_sum}"]
+
+    {Point[x = 1, y = 2], Point[x = 3, y = 4]} -> flex points
+    points#1.x * 4 -> points#1.x
+    screen.say["points {points.size} {points#0} {points#1.x}"]
+
+    some[squares[3]] -> new held
+    none -> new nobody ~ maybe list of whole
+    screen.say["maybe {maybe_size[held]} {maybe_size[nobody]}"]
+/task

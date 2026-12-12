@@ -93,6 +93,7 @@ pub fn counted(self: *Checker, op: ir.Op, slot: u32, t: *Type) Error!void {
     if (!t.holds) return;
     switch (t.tag) {
         .text => try self.emit(.{ .op = op, .a = idx(slot) }),
+        .list, .table => try self.ownContainer(op, slot, t),
         .record => for (t.fields) |field| try self.counted(op, slot + field.offset, field.type),
         .row => for (0..t.len) |i| try self.counted(op, slot + @as(u32, @intCast(i)) * t.elem.?.words, t.elem.?),
         .choice => for (t.variants, 0..) |v, i| {
