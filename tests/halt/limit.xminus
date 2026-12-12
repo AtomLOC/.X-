@@ -1,0 +1,10 @@
+\\ ! halt: limit.xminus:8: number out of range
+\\ exit 70
+use screen
+kind Percent = whole 0..100
+
+task main
+    60 -> new n
+    Percent[n + n] -> new p
+    screen.say["{p}"]
+/task

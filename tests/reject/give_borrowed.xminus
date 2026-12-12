@@ -1,0 +1,6 @@
+\\ ! write `copy`
+task f[a ~ text] gives text
+    give a
+/task
+task main
+/task

@@ -1,0 +1,5 @@
+\\ ! does not fit in `Money`
+kind Money = whole 0..10
+task main
+    11 -> new m ~ Money
+/task

@@ -1,0 +1,8 @@
+\\ ! halt: need.xminus:4: a need was not met
+\\ exit 70
+task take_positive[n ~ whole]
+    need n > 0
+/task
+task main
+    take_positive[0]
+/task

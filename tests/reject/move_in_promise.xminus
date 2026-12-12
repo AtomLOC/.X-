@@ -1,0 +1,9 @@
+\\ ! not allowed in a promise
+task eat[take s ~ text] gives truth
+    give yes
+/task
+task f[take s ~ text]
+    promise eat[take s]
+/task
+task main
+/task

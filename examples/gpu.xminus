@@ -1,0 +1,21 @@
+\\ GPU: double a million numbers through Vulkan.
+use screen
+use gpu
+
+gpu task double_all[change data ~ gpu list of real32] per i
+    data#i * 2.0 -> data#i
+/task
+
+task main else gpu.Error
+    {} -> flex input ~ list of real32
+    each i in 0 upto 1000000
+        input.add[real32[i]]
+    /each
+
+    check gpu.open[] -> new device
+    check device.upload[input] -> flex numbers
+    run double_all[change numbers] over numbers.size
+    check numbers.download[] -> new doubled
+
+    screen.say["item 10 is now {doubled#10}"]
+/task

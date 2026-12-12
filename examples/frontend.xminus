@@ -1,0 +1,18 @@
+\\ Frontend: a native window with a counter.
+use ui
+
+task main else ui.Error
+    check ui.window["Counter", 360, 200] -> flex window
+    0 -> flex count
+
+    during window.open
+        check window.frame[] -> flex frame
+        frame.label["Count: {count}"]
+        when frame.button["Add one"]
+            count + 1 -> count
+        /when
+        when frame.button["Reset"]
+            0 -> count
+        /when
+    /during
+/task

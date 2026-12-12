@@ -1,0 +1,7 @@
+\\ ! halt: row_outside.xminus:6: item outside the row
+\\ exit 70
+task main
+    row[4] of whole[0] -> flex r
+    4 -> flex i
+    1 -> r#i
+/task

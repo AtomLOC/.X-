@@ -1,0 +1,90 @@
+\\ > Person[name = Ada, age = 36] / Ada
+\\ > named[Ada, Person[name = Ada, age = 36]]
+\\ > round 0 round 1 round 3
+\\ > hi Bob! hi Bob! yes no
+\\ > got Ada
+\\ > empty
+\\ > Ada Grace
+\\ > total=3
+use screen
+
+record Person
+    name ~ text
+    age ~ whole
+/record
+
+choice Note
+    empty
+    named[who ~ text, person ~ Person]
+/choice
+
+task greet[name ~ text] gives text
+    give "hi {name}!"
+/task
+
+task rename[change person ~ Person, to ~ text]
+    copy to -> person.name
+/task
+
+task swallow[take person ~ Person] gives text
+    give copy person.name
+/task
+
+task count[change total ~ whole]
+    total + 1 -> total
+/task
+
+task main
+    Person[name = "Ada", age = 36] -> flex ada
+    screen.say["{ada} / {ada.name}"]
+    Note.named[copy ada.name, copy ada] -> flex note
+    screen.say["{note}"]
+
+    "" -> flex line
+    each i in 0 thru 10
+        "round {i}" -> new label
+        when i is 2
+            skip
+        /when
+        when i is 4
+            stop
+        /when
+        when line is ""
+            copy label -> line
+        otherwise
+            "{line} {label}" -> line
+        /when
+    /each
+    screen.say[line]
+
+    greet["Bob"] -> new hello
+    greet["Bob"] -> new again
+    "hi" -> new short
+    screen.say["{hello} {again} {hello is again} {hello is short}"]
+
+    choose note
+        on named[who, person]
+            screen.say["got {who}"]
+        on empty
+            screen.say["nothing"]
+    /choose
+
+    Note.empty -> note
+    choose note
+        on empty
+            screen.say["empty"]
+        otherwise
+            screen.say["other"]
+    /choose
+
+    rename[change ada, "Grace"]
+    swallow[take ada] -> new old
+    Person[name = "Ada", age = 1] -> ada
+    screen.say["{ada.name} {old}"]
+
+    0 -> flex total
+    each i in 0 upto 3
+        count[change total]
+    /each
+    screen.say["total={total}"]
+/task

@@ -1,0 +1,7 @@
+\\ ! may not hide another
+task main
+    1 -> new a
+    when yes
+        2 -> new a
+    /when
+/task

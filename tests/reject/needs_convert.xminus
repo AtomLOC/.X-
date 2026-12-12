@@ -1,0 +1,6 @@
+\\ ! write `Money[...]`
+kind Money = whole 0..10
+task main
+    1 -> flex m ~ Money
+    m + 1 -> m
+/task

@@ -1,0 +1,5 @@
+\\ ! write `whole[...]`
+task main
+    1 -> new a ~ whole8
+    a -> new b ~ whole
+/task

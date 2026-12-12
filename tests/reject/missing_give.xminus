@@ -1,0 +1,8 @@
+\\ ! not every path
+task f[n ~ whole] gives whole
+    when n > 0
+        give n
+    /when
+/task
+task main
+/task

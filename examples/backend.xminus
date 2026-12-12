@@ -1,0 +1,41 @@
+\\ Backend: a small web service that handles requests on several workers.
+use screen
+use web
+
+record Tally
+    visits ~ natural
+/record
+
+task worker[requests ~ lane of web.Request, tally ~ guarded Tally]
+    forever
+        attempt receive requests -> flex request
+            0 -> flex seen ~ natural
+            hold tally as t
+                t.visits + 1 -> t.visits
+                t.visits -> seen
+            /hold
+            attempt request.reply[200, "visitor {seen}"]
+            failed why
+                screen.say["reply failed: {why}"]
+            /attempt
+        failed
+            stop
+        /attempt
+    /forever
+/task
+
+task main else web.Error
+    check web.listen[8080] -> flex server
+    guarded Tally[visits = 0] -> new tally
+    lane of web.Request -> new requests
+
+    together
+        each n in 1 thru 4
+            spawn worker[requests, tally]
+        /each
+        forever
+            check server.next[] -> flex request
+            send move request into requests
+        /forever
+    /together
+/task

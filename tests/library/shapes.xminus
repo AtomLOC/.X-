@@ -1,0 +1,52 @@
+\\ A library for tests\run\host.xminus to call.
+kind Small = whole 0..100
+
+record Tally
+    count ~ whole
+    total ~ whole
+/record
+
+public task add[a ~ whole, b ~ whole] gives whole
+    give a + b
+/task
+
+public task mix[a ~ whole, b ~ whole32, c ~ whole8, d ~ natural16, e ~ truth, f ~ Small] gives whole
+    0 -> flex bonus
+    when e
+        1000000 -> bonus
+    /when
+    give a * 10000 + whole[b] * 1000 + whole[c] * 100 + whole[d] * 10 + f + bonus
+/task
+
+public task greet[name ~ text] gives text
+    give "hello {name}"
+/task
+
+public task note[change t ~ Tally, value ~ whole]
+    t.count + 1 -> t.count
+    t.total + value -> t.total
+/task
+
+public task squares[change r ~ row[4] of whole]
+    each i in 0 upto 4
+        i * i -> r#i
+    /each
+/task
+
+public task divide[a ~ whole, b ~ whole] gives whole
+    "a text held when the halt comes {a}" -> new held
+    give a / b
+/task
+
+public task positive[n ~ whole] gives whole
+    need n > 0
+    give n
+/task
+
+public task sink[n ~ whole] gives whole
+    give sink[n + 1] + 1
+/task
+
+public task below[n ~ whole] gives truth
+    give n < 0
+/task

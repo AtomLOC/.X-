@@ -1,0 +1,566 @@
+//! Makes the instructions of one task cheaper before they become machine code.
+//!
+//! The checker is free to use a new slot for every small step. Here constants are
+//! folded into the instructions that use them, copies are removed, a comparison
+//! and the branch after it become one step, and the busiest slots are given
+//! registers. None of this may change what a program does, including when it
+//! halts.
+
+const std = @import("std");
+const ir = @import("ir.zig");
+
+/// Registers that survive a call, because every task restores what it uses.
+const lasting = [_]i8{ 3, 6, 7, 12, 13, 14, 15 }; // rbx rsi rdi r12..r15
+/// Registers a call destroys; only for values that do not live across one.
+const passing = [_]i8{ 8, 9, 10, 11 };
+
+pub const in_memory: i8 = -1;
+pub const unused: i8 = -2;
+
+/// Above these sizes a task is compiled as written, to bound the compiler's own work.
+const max_values = 8192;
+const max_set_bits = 1 << 24;
+
+pub const Result = struct {
+    code: []ir.Inst,
+    /// Per slot: a register number, `in_memory` or `unused`.
+    regs: []i8,
+    /// Slots that are read before anything writes them, so must start at zero.
+    zero: []u32,
+};
+
+/// The unoptimised form: everything stays in memory and starts at zero.
+pub fn plain(arena: std.mem.Allocator, code: []ir.Inst, nslots: u32) !Result {
+    const regs = try arena.alloc(i8, nslots);
+    @memset(regs, in_memory);
+    const zero = try arena.alloc(u32, nslots);
+    for (zero, 0..) |*z, i| z.* = @intCast(i);
+    return .{ .code = code, .regs = regs, .zero = zero };
+}
+
+const Operands = struct {
+    items: [2]u32 = undefined,
+    len: usize = 0,
+
+    fn add(self: *Operands, operand: i32) void {
+        // A negative operand stands for an immediate value.
+        if (operand < 0) return;
+        self.items[self.len] = @intCast(operand);
+        self.len += 1;
+    }
+
+    fn slice(self: *const Operands) []const u32 {
+        return self.items[0..self.len];
+    }
+};
+
+fn uses(in: ir.Inst) Operands {
+    var out: Operands = .{};
+    switch (in.op) {
+        .copy, .load, .addi, .neg, .not_, .range, .jz, .jnz, .say, .say_err, .itos, .retain, .release, .arg, .write, .wait, .extend, .cstring, .from_c => out.add(in.a),
+        .store, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp, .concat, .teq, .jcmp, .index => {
+            out.add(in.a);
+            out.add(in.b);
+        },
+        .const_, .addr, .label, .jmp, .text, .call, .ret, .halt, .exit, .leak_check, .clear, .home, .key, .millis, .ffi => {},
+    }
+    return out;
+}
+
+fn def(in: ir.Inst) ?u32 {
+    return switch (in.op) {
+        .const_, .copy, .addr, .load, .addi, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .neg, .not_, .cmp, .text, .concat, .itos, .teq, .call, .index, .key, .millis, .extend, .cstring, .from_c, .ffi => @intCast(in.dst),
+        else => null,
+    };
+}
+
+fn endsBlock(op: ir.Op) bool {
+    return switch (op) {
+        .jmp, .jz, .jnz, .jcmp, .ret, .exit, .halt => true,
+        else => false,
+    };
+}
+
+/// Whether the instruction calls something, destroying the passing registers.
+fn calls(op: ir.Op) bool {
+    return switch (op) {
+        .call, .say, .say_err, .concat, .itos, .teq, .retain, .release, .leak_check, .exit, .halt, .write, .clear, .home, .key, .millis, .wait, .cstring, .from_c, .ffi => true,
+        else => false,
+    };
+}
+
+const Block = struct {
+    first: u32,
+    last: u32,
+    next: [2]u32 = undefined,
+    nnext: u32 = 0,
+};
+
+const Set = []u64;
+
+fn has(set: Set, i: u32) bool {
+    return set[i / 64] & (@as(u64, 1) << @intCast(i % 64)) != 0;
+}
+fn put(set: Set, i: u32) void {
+    set[i / 64] |= @as(u64, 1) << @intCast(i % 64);
+}
+fn drop(set: Set, i: u32) void {
+    set[i / 64] &= ~(@as(u64, 1) << @intCast(i % 64));
+}
+
+/// Which slots still matter at the start and end of each straight run of code.
+const Liveness = struct {
+    blocks: []Block,
+    /// Slot to its position in the sets, or `none`.
+    index: []u32,
+    values: []u32,
+    live_in: []Set,
+    live_out: []Set,
+
+    const none = std.math.maxInt(u32);
+};
+
+fn analyse(arena: std.mem.Allocator, code: []const ir.Inst, nslots: u32, nlabels: u32, taken: []const bool) !?Liveness {
+    const index = try arena.alloc(u32, nslots);
+    @memset(index, Liveness.none);
+    var values: std.ArrayList(u32) = .empty;
+    const Note = struct {
+        fn note(a: std.mem.Allocator, list: *std.ArrayList(u32), map: []u32, skip: []const bool, slot: u32) !void {
+            if (skip[slot] or map[slot] != Liveness.none) return;
+            map[slot] = @intCast(list.items.len);
+            try list.append(a, slot);
+        }
+    };
+    for (code) |in| {
+        const u = uses(in);
+        for (u.slice()) |s| try Note.note(arena, &values, index, taken, s);
+        if (def(in)) |s| try Note.note(arena, &values, index, taken, s);
+    }
+
+    var blocks: std.ArrayList(Block) = .empty;
+    const label_block = try arena.alloc(u32, nlabels);
+    @memset(label_block, 0);
+    var first: u32 = 0;
+    for (code, 0..) |in, i| {
+        const here: u32 = @intCast(i);
+        if (in.op == .label and here != first) {
+            try blocks.append(arena, .{ .first = first, .last = here - 1 });
+            first = here;
+        }
+        if (in.op == .label) label_block[@intCast(in.imm)] = @intCast(blocks.items.len);
+        if (endsBlock(in.op) or i + 1 == code.len) {
+            try blocks.append(arena, .{ .first = first, .last = here });
+            first = here + 1;
+        }
+    }
+
+    const words = (values.items.len + 63) / 64;
+    if (values.items.len > max_values or blocks.items.len * values.items.len > max_set_bits) return null;
+
+    for (blocks.items, 0..) |*b, i| {
+        const in = code[b.last];
+        switch (in.op) {
+            .jmp => {
+                b.next[0] = label_block[@intCast(in.imm)];
+                b.nnext = 1;
+            },
+            .jz, .jnz, .jcmp => {
+                b.next[0] = label_block[@intCast(in.imm)];
+                b.nnext = 1;
+                if (i + 1 < blocks.items.len) {
+                    b.next[1] = @intCast(i + 1);
+                    b.nnext = 2;
+                }
+            },
+            .ret, .exit, .halt => {},
+            else => if (i + 1 < blocks.items.len) {
+                b.next[0] = @intCast(i + 1);
+                b.nnext = 1;
+            },
+        }
+    }
+
+    const live_in = try arena.alloc(Set, blocks.items.len);
+    const live_out = try arena.alloc(Set, blocks.items.len);
+    for (live_in, live_out) |*in_set, *out_set| {
+        in_set.* = try arena.alloc(u64, words);
+        out_set.* = try arena.alloc(u64, words);
+        @memset(in_set.*, 0);
+        @memset(out_set.*, 0);
+    }
+    const scratch = try arena.alloc(u64, words);
+    var changed = true;
+    while (changed) {
+        changed = false;
+        var i = blocks.items.len;
+        while (i > 0) {
+            i -= 1;
+            const b = blocks.items[i];
+            for (b.next[0..b.nnext]) |n| {
+                for (live_out[i], live_in[n]) |*o, v| o.* |= v;
+            }
+            @memcpy(scratch, live_out[i]);
+            var k = b.last + 1;
+            while (k > b.first) {
+                k -= 1;
+                if (def(code[k])) |s| {
+                    if (index[s] != Liveness.none) drop(scratch, index[s]);
+                }
+                const u = uses(code[k]);
+                for (u.slice()) |s| {
+                    if (index[s] != Liveness.none) put(scratch, index[s]);
+                }
+            }
+            if (!std.mem.eql(u64, scratch, live_in[i])) {
+                @memcpy(live_in[i], scratch);
+                changed = true;
+            }
+        }
+    }
+    return .{ .blocks = blocks.items, .index = index, .values = values.items, .live_in = live_in, .live_out = live_out };
+}
+
+fn invert(c: ir.Cond) ir.Cond {
+    return switch (c) {
+        .eq => .ne,
+        .ne => .eq,
+        .lt => .ge,
+        .ge => .lt,
+        .le => .gt,
+        .gt => .le,
+    };
+}
+
+/// The condition with its two sides swapped.
+fn mirror(c: ir.Cond) ir.Cond {
+    return switch (c) {
+        .eq => .eq,
+        .ne => .ne,
+        .lt => .gt,
+        .gt => .lt,
+        .le => .ge,
+        .ge => .le,
+    };
+}
+
+const Pass = struct {
+    code: []ir.Inst,
+    gone: []bool,
+    ndefs: []u32,
+    nuses: []u32,
+    taken: []const bool,
+    changed: bool = false,
+
+    fn count(self: *Pass) void {
+        @memset(self.ndefs, 0);
+        @memset(self.nuses, 0);
+        for (self.code) |in| {
+            const u = uses(in);
+            for (u.slice()) |s| self.nuses[s] += 1;
+            if (def(in)) |s| self.ndefs[s] += 1;
+        }
+    }
+
+    /// A slot written once, read once and never pointed at.
+    fn passingThrough(self: *Pass, s: u32) bool {
+        return !self.taken[s] and self.ndefs[s] == 1 and self.nuses[s] == 1;
+    }
+
+    fn remove(self: *Pass, i: usize) void {
+        self.gone[i] = true;
+        self.changed = true;
+    }
+
+    fn constants(self: *Pass, live: Liveness, nparams: u32, arena: std.mem.Allocator) !void {
+        const value = try arena.alloc(?i64, self.ndefs.len);
+        @memset(value, null);
+        for (self.code) |in| {
+            if (in.op != .const_) continue;
+            const s: u32 = @intCast(in.dst);
+            if (self.taken[s] or self.ndefs[s] != 1 or s < nparams) continue;
+            // A slot that is read before it is written is not the same value everywhere.
+            if (live.blocks.len != 0 and has(live.live_in[0], live.index[s])) continue;
+            value[s] = in.imm;
+        }
+        const Known = struct {
+            fn of(v: []const ?i64, operand: i32) ?i64 {
+                return if (operand < 0) null else v[@intCast(operand)];
+            }
+        };
+        for (self.code, 0..) |*in, i| {
+            if (self.gone[i]) continue;
+            switch (in.op) {
+                .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp => {
+                    const swappable = switch (in.op) {
+                        .add, .mul, .wadd, .wmul, .cmp => true,
+                        else => false,
+                    };
+                    if (swappable and Known.of(value, in.a) != null and in.b >= 0 and Known.of(value, in.b) == null) {
+                        std.mem.swap(i32, &in.a, &in.b);
+                        if (in.op == .cmp) in.sub = @backingInt(mirror(@fromBackingInt(@intCast(in.sub))));
+                    }
+                    if (Known.of(value, in.b)) |v| {
+                        in.b = -1;
+                        in.imm2 = v;
+                        self.changed = true;
+                    }
+                },
+                .store => if (Known.of(value, in.b)) |v| {
+                    in.b = -1;
+                    in.imm2 = v;
+                    self.changed = true;
+                },
+                .arg => if (Known.of(value, in.a)) |v| {
+                    in.a = -1;
+                    in.imm2 = v;
+                    self.changed = true;
+                },
+                .copy => if (Known.of(value, in.a)) |v| {
+                    in.* = .{ .op = .const_, .dst = in.dst, .imm = v, .line = in.line };
+                    self.changed = true;
+                },
+                .jz, .jnz => if (Known.of(value, in.a)) |v| {
+                    if ((v == 0) == (in.op == .jz)) {
+                        in.* = .{ .op = .jmp, .imm = in.imm };
+                        self.changed = true;
+                    } else self.remove(i);
+                },
+                else => {},
+            }
+        }
+    }
+
+    /// `t = ...; v = t` becomes `v = ...`, and `t = v; ... t ...` reads v directly.
+    fn copies(self: *Pass) void {
+        self.count();
+        const code = self.code;
+        for (code, 0..) |*in, i| {
+            if (self.gone[i] or i + 1 >= code.len or self.gone[i + 1]) continue;
+            const t = def(in.*) orelse continue;
+            const next = code[i + 1];
+            if (next.op == .copy and next.a == @as(i32, @intCast(t)) and self.passingThrough(t)) {
+                in.dst = next.dst;
+                self.remove(i + 1);
+            }
+        }
+        self.count();
+        for (code, 0..) |in, i| {
+            if (self.gone[i] or in.op != .copy) continue;
+            if (in.a == in.dst) {
+                self.remove(i);
+                continue;
+            }
+            const t: u32 = @intCast(in.dst);
+            const v = in.a;
+            if (!self.passingThrough(t) or self.taken[@intCast(v)]) continue;
+            var k = i + 1;
+            while (k < code.len) : (k += 1) {
+                if (self.gone[k]) continue;
+                const user = &code[k];
+                if (user.op == .label) break;
+                const u = uses(user.*);
+                if (std.mem.findScalar(u32, u.slice(), t) != null) {
+                    if (user.a == in.dst) user.a = v;
+                    switch (user.op) {
+                        .store, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp, .concat, .teq, .jcmp, .index => if (user.b == in.dst) {
+                            user.b = v;
+                        },
+                        else => {},
+                    }
+                    self.remove(i);
+                    break;
+                }
+                if (def(user.*)) |written| {
+                    if (written == @as(u32, @intCast(v))) break;
+                }
+                if (endsBlock(user.op)) break;
+            }
+        }
+    }
+
+    fn branches(self: *Pass) void {
+        self.count();
+        const code = self.code;
+        for (code, 0..) |*in, i| {
+            if (self.gone[i] or in.op != .cmp or i + 1 >= code.len or self.gone[i + 1]) continue;
+            const next = code[i + 1];
+            const flag: u32 = @intCast(in.dst);
+            if ((next.op != .jz and next.op != .jnz) or next.a != in.dst or !self.passingThrough(flag)) continue;
+            var cond: ir.Cond = @fromBackingInt(@intCast(in.sub));
+            if (next.op == .jz) cond = invert(cond);
+            in.op = .jcmp;
+            in.sub = @backingInt(cond);
+            in.imm = next.imm;
+            self.remove(i + 1);
+        }
+    }
+
+    /// Drop results nothing reads. Instructions that can halt are always kept.
+    fn dead(self: *Pass) void {
+        self.count();
+        for (self.code, 0..) |in, i| {
+            if (self.gone[i]) continue;
+            switch (in.op) {
+                .const_, .copy, .addr, .load, .addi, .not_, .cmp, .text => {
+                    const s: u32 = @intCast(in.dst);
+                    if (!self.taken[s] and self.nuses[s] == 0) self.remove(i);
+                },
+                else => {},
+            }
+        }
+    }
+
+    fn compact(self: *Pass) void {
+        var n: usize = 0;
+        for (self.code, self.gone) |in, gone| {
+            if (gone) continue;
+            self.code[n] = in;
+            n += 1;
+        }
+        self.code = self.code[0..n];
+        self.gone = self.gone[0..n];
+        @memset(self.gone, false);
+    }
+};
+
+const Range = struct { from: u32, to: u32 };
+
+const Value = struct {
+    slot: u32,
+    range: Range,
+    weight: u64 = 0,
+};
+
+fn busier(_: void, a: Value, b: Value) bool {
+    if (a.weight != b.weight) return a.weight > b.weight;
+    return a.slot < b.slot;
+}
+
+fn widen(r: *Range, at: u32) void {
+    r.from = @min(r.from, at);
+    r.to = @max(r.to, at);
+}
+
+/// Give registers to the slots used most, counting uses inside loops for more.
+fn allocate(arena: std.mem.Allocator, code: []const ir.Inst, live: Liveness, nparams: u32, regs: []i8) !void {
+    const empty: Range = .{ .from = std.math.maxInt(u32), .to = 0 };
+    const values = try arena.alloc(Value, live.values.len);
+    for (values, live.values) |*v, slot| v.* = .{ .slot = slot, .range = empty };
+
+    // A jump backwards marks a loop.
+    const depth = try arena.alloc(i32, code.len + 1);
+    @memset(depth, 0);
+    var label_at: std.AutoHashMapUnmanaged(i64, u32) = .empty;
+    for (code, 0..) |in, i| {
+        if (in.op == .label) try label_at.put(arena, in.imm, @intCast(i));
+        if (in.op == .jmp or in.op == .jnz or in.op == .jcmp) {
+            if (label_at.get(in.imm)) |top| {
+                depth[top] += 1;
+                depth[i + 1] -= 1;
+            }
+        }
+    }
+
+    var call_at: std.ArrayList(u32) = .empty;
+    var level: i32 = 0;
+    for (code, 0..) |in, i| {
+        const here: u32 = @intCast(i);
+        level += depth[i];
+        const shift: u6 = @intCast(3 * @min(level, 6));
+        const weight = @as(u64, 1) << shift;
+        if (calls(in.op)) try call_at.append(arena, here);
+        const u = uses(in);
+        for (u.slice()) |s| {
+            const k = live.index[s];
+            if (k == Liveness.none) continue;
+            widen(&values[k].range, here);
+            values[k].weight +|= weight;
+        }
+        if (def(in)) |s| {
+            const k = live.index[s];
+            if (k != Liveness.none) {
+                widen(&values[k].range, here);
+                values[k].weight +|= weight;
+            }
+        }
+    }
+    for (live.blocks, live.live_in, live.live_out) |b, in_set, out_set| {
+        for (values, 0..) |*v, k| {
+            if (has(in_set, @intCast(k))) widen(&v.range, b.first);
+            if (has(out_set, @intCast(k))) widen(&v.range, b.last);
+        }
+    }
+    // Parameters are loaded on entry, so they occupy their register from the start.
+    for (values) |*v| {
+        if (v.slot < nparams) v.range.from = 0;
+    }
+
+    std.mem.sort(Value, values, {}, busier);
+    var held: [16]std.ArrayList(Range) = @splat(.empty);
+    for (values) |v| {
+        const across = for (call_at.items) |at| {
+            if (at > v.range.from and at < v.range.to) break true;
+        } else false;
+        const choices: []const i8 = if (across) &lasting else &(passing ++ lasting);
+        regs[v.slot] = in_memory;
+        for (choices) |r| {
+            const list = &held[@intCast(r)];
+            const clash = for (list.items) |other| {
+                if (v.range.from <= other.to and other.from <= v.range.to) break true;
+            } else false;
+            if (clash) continue;
+            try list.append(arena, v.range);
+            regs[v.slot] = r;
+            break;
+        }
+    }
+}
+
+pub fn run(arena: std.mem.Allocator, input: []ir.Inst, nslots: u32, nparams: u32, nlabels: u32) !Result {
+    const taken = try arena.alloc(bool, nslots);
+    @memset(taken, false);
+    for (input) |in| {
+        if (in.op != .addr) continue;
+        const first: usize = @intCast(in.a + in.imm);
+        const words: usize = @intCast(in.imm2);
+        @memset(taken[first..][0..words], true);
+    }
+
+    var pass: Pass = .{
+        .code = try arena.dupe(ir.Inst, input),
+        .gone = try arena.alloc(bool, input.len),
+        .ndefs = try arena.alloc(u32, nslots),
+        .nuses = try arena.alloc(u32, nslots),
+        .taken = taken,
+    };
+    @memset(pass.gone, false);
+
+    var rounds: u32 = 0;
+    while (rounds < 4) : (rounds += 1) {
+        const live = try analyse(arena, pass.code, nslots, nlabels, taken) orelse return plain(arena, input, nslots);
+        pass.changed = false;
+        pass.count();
+        try pass.constants(live, nparams, arena);
+        pass.compact();
+        pass.copies();
+        pass.compact();
+        pass.branches();
+        pass.compact();
+        pass.dead();
+        pass.compact();
+        if (!pass.changed) break;
+    }
+
+    const live = try analyse(arena, pass.code, nslots, nlabels, taken) orelse return plain(arena, input, nslots);
+    const regs = try arena.alloc(i8, nslots);
+    for (regs, taken) |*r, is_taken| r.* = if (is_taken) in_memory else unused;
+    try allocate(arena, pass.code, live, nparams, regs);
+
+    var zero: std.ArrayList(u32) = .empty;
+    var s: u32 = nparams;
+    while (s < nslots) : (s += 1) {
+        const at_entry = live.index[s] != Liveness.none and live.blocks.len != 0 and has(live.live_in[0], live.index[s]);
+        if (taken[s] or at_entry) try zero.append(arena, s);
+    }
+    return .{ .code = pass.code, .regs = regs, .zero = zero.items };
+}

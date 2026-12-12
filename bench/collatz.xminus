@@ -1,0 +1,22 @@
+use screen
+task main
+    0 -> flex longest
+    0 -> flex best
+    each start in 1 upto 3000000
+        start -> flex n
+        0 -> flex steps
+        during n is not 1
+            when n mod 2 is 0
+                n / 2 -> n
+            otherwise
+                3 * n + 1 -> n
+            /when
+            steps + 1 -> steps
+        /during
+        when steps > longest
+            steps -> longest
+            start -> best
+        /when
+    /each
+    screen.say["{best} {longest}"]
+/task

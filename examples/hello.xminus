@@ -1,0 +1,6 @@
+\\ > Hello from X-
+use screen
+
+task main
+    screen.say["Hello from X-"]
+/task

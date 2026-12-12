@@ -1,0 +1,10 @@
+\\ ! use `check` or `attempt`
+choice E
+    bad
+/choice
+task f else E
+    fail E.bad
+/task
+task main
+    f[]
+/task

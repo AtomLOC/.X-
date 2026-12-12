@@ -1,0 +1,6 @@
+\\ ! is borrowed, so it cannot be moved
+task f[change a ~ text]
+    move a -> new b
+/task
+task main
+/task

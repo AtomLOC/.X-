@@ -1,0 +1,197 @@
+\\ Snake. Steer with the arrow keys or WASD. Q or Escape quits.
+\\ The field is 24 squares wide and 14 tall, numbered 0 to 335 row by row.
+use screen
+use clock
+
+kind Square = whole 0..335
+
+record Game
+    body ~ row[336] of Square      \\ the snake, used as a ring
+    taken ~ row[336] of truth      \\ which squares the snake covers
+    head ~ Square                  \\ where in `body` the head is
+    length ~ whole
+    x ~ whole
+    y ~ whole
+    dx ~ whole
+    dy ~ whole
+    food ~ whole
+    score ~ whole
+    seed ~ whole
+/record
+
+\\ The next number in a repeatable run of scattered numbers.
+task scatter[change game ~ Game] gives whole
+    (game.seed * 1103515245 + 12345) mod 2147483648 -> game.seed
+    give game.seed / 65536
+/task
+
+\\ Puts food on a free square, chosen so that every free square can be picked.
+task drop_food[change game ~ Game]
+    336 - game.length -> new free
+    when free is 0
+        -1 -> game.food
+    otherwise
+        scatter[change game] mod free -> flex left
+        each at in 0 upto 336
+            when not game.taken#at
+                when left is 0
+                    at -> game.food
+                    stop
+                /when
+                left - 1 -> left
+            /when
+        /each
+    /when
+/task
+
+task new_game[seed ~ whole] gives Game
+    Game[body = row[336] of Square[0], taken = row[336] of truth[no], head = 2, length = 3, x = 12, y = 7, dx = 1, dy = 0, food = 0, score = 0, seed = seed] -> flex game
+    each i in 0 upto 3
+        Square[7 * 24 + 10 + i] -> game.body#i
+        yes -> game.taken#(7 * 24 + 10 + i)
+    /each
+    drop_food[change game]
+    give copy game
+/task
+
+\\ Turns the snake. Gives `no` for keys that would not change its direction.
+task steer[change game ~ Game, key ~ text] gives truth
+    when (key is "up" or key is "w") and game.dy is 0
+        0 -> game.dx
+        -1 -> game.dy
+    orwhen (key is "down" or key is "s") and game.dy is 0
+        0 -> game.dx
+        1 -> game.dy
+    orwhen (key is "left" or key is "a") and game.dx is 0
+        -1 -> game.dx
+        0 -> game.dy
+    orwhen (key is "right" or key is "d") and game.dx is 0
+        1 -> game.dx
+        0 -> game.dy
+    otherwise
+        give no
+    /when
+    give yes
+/task
+
+\\ Moves one square. Gives `no` when the snake hits a wall or itself.
+task advance[change game ~ Game] gives truth
+    game.x + game.dx -> new x
+    game.y + game.dy -> new y
+    when x < 0 or x >= 24 or y < 0 or y >= 14
+        give no
+    /when
+
+    y * 24 + x -> new target
+    target is game.food -> new eating
+    (game.head + 337 - game.length) mod 336 -> new tail
+    \\ The head may follow straight into the square the tail is leaving.
+    when game.taken#target and (eating or game.body#tail is not target)
+        give no
+    /when
+    when not eating
+        no -> game.taken#(game.body#tail)
+    /when
+
+    Square[(game.head + 1) mod 336] -> game.head
+    Square[target] -> game.body#(game.head)
+    yes -> game.taken#target
+    x -> game.x
+    y -> game.y
+
+    when eating
+        game.length + 1 -> game.length
+        game.score + 1 -> game.score
+        drop_food[change game]
+    /when
+    give yes
+/task
+
+task draw[game ~ Game]
+    "+------------------------------------------------+" -> new edge
+    "{edge}\n" -> flex frame
+    game.y * 24 + game.x -> new head
+    each line in 0 upto 14
+        "{frame}|" -> frame
+        each column in 0 upto 24
+            line * 24 + column -> new at
+            when at is head
+                "{frame}@@" -> frame
+            orwhen game.taken#at
+                "{frame}[]" -> frame
+            orwhen at is game.food
+                "{frame}<>" -> frame
+            otherwise
+                "{frame}  " -> frame
+            /when
+        /each
+        "{frame}|\n" -> frame
+    /each
+    screen.home[]
+    screen.say["{frame}{edge}"]
+    screen.say["score {game.score}    arrows or WASD to steer, Q to quit"]
+/task
+
+\\ One round. Gives `yes` if the player wants another.
+task play[seed ~ whole] gives truth
+    new_game[seed] -> flex game
+    screen.clear[]
+    forever
+        draw[game]
+
+        \\ The snake speeds up as it grows.
+        150 - game.score * 4 -> flex pause
+        when pause < 60
+            60 -> pause
+        /when
+        clock.wait[pause]
+
+        \\ One turn per step; other presses wait for the steps after.
+        forever
+            screen.key[] -> new key
+            when key is ""
+                stop
+            /when
+            when key is "q" or key is "escape"
+                give no
+            /when
+            when steer[change game, key]
+                stop
+            /when
+        /forever
+
+        when not advance[change game]
+            stop
+        /when
+        when game.food < 0
+            stop
+        /when
+    /forever
+
+    draw[game]
+    when game.food < 0
+        screen.say["You filled the whole field!  R = again, Q = quit"]
+    otherwise
+        screen.say["Game over.  R = again, Q = quit"]
+    /when
+    forever
+        screen.key[] -> new key
+        when key is "r"
+            give yes
+        /when
+        when key is "q" or key is "escape"
+            give no
+        /when
+        clock.wait[30]
+    /forever
+/task
+
+task main
+    forever
+        play[clock.millis[] mod 2147483648] -> new again
+        when not again
+            stop
+        /when
+    /forever
+    screen.say["bye"]
+/task

@@ -1,0 +1,73 @@
+\\ > 100 items, first 0 last 99
+\\ > sum 4950 same 4950
+\\ > grid 7 at 2,3
+\\ > names ann|bob|bob
+\\ > copy 1 original 5
+\\ > changed 9 9
+\\ > nested 3
+use screen
+
+record Spot
+    x ~ whole
+    y ~ whole
+/record
+
+record Board
+    cells ~ row[20] of whole
+    spots ~ row[3] of Spot
+/record
+
+kind Cell = whole 0..99
+
+task total[r ~ row[100] of Cell] gives whole
+    0 -> flex sum
+    each i in 0 upto r.size
+        sum + r#i -> sum
+    /each
+    give sum
+/task
+
+task bump[change r ~ row[3] of whole, at ~ whole]
+    9 -> r#at
+/task
+
+task main
+    row[100] of Cell[0] -> flex r
+    each i in 0 upto 100
+        Cell[i] -> r#i
+    /each
+    screen.say["{r.size} items, first {r#0} last {r#99}"]
+
+    0 -> flex same
+    each i in 0 upto 100
+        r#i -> new cell ~ Cell
+        same + r#cell -> same
+    /each
+    screen.say["sum {total[r]} same {same}"]
+
+    Board[cells = row[20] of whole[0], spots = row[3] of Spot[Spot[x = 0, y = 0]]] -> flex b
+    2 -> new col
+    3 -> new line
+    7 -> b.cells#(line * 5 + col)
+    2 -> b.spots#1.x
+    3 -> b.spots#1.y
+    screen.say["grid {b.cells#17} at {b.spots#1.x},{b.spots#(1).y}"]
+
+    row[3] of text["bob"] -> flex names
+    "ann" -> names#0
+    copy names#1 -> new second
+    screen.say["names {names#0}|{second}|{names#2}"]
+
+    row[3] of whole[5] -> flex first
+    copy first -> flex other
+    1 -> other#0
+    screen.say["copy {other#0} original {first#0}"]
+
+    bump[change first, 0]
+    bump[change first, 2]
+    screen.say["changed {first#0} {first#2}"]
+
+    row[2] of row[2] of whole[row[2] of whole[0]] -> flex grid
+    3 -> grid#1#0
+    screen.say["nested {grid#1#0 + grid#0#1}"]
+/task

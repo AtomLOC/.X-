@@ -1,0 +1,8 @@
+use screen
+task main
+    0 -> flex total
+    each i in 0 upto 400000000
+        total + i mod 7 -> total
+    /each
+    screen.say["{total}"]
+/task

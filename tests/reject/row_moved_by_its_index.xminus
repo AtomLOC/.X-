@@ -1,0 +1,17 @@
+\\ ! was moved on line
+use screen
+task eat[take r ~ row[2] of text] gives whole
+    give 0
+/task
+task made[take r ~ row[2] of text] gives text
+    give "m"
+/task
+task two[a ~ text, take r ~ row[2] of text]
+    screen.say[a]
+/task
+task main
+    1 -> new n
+    row[2] of text["a{n}"] -> flex names
+    copy names#(eat[take names]) -> new t
+    screen.say[t]
+/task

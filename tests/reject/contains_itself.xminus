@@ -1,0 +1,6 @@
+\\ ! contains itself
+record A
+    b ~ A
+/record
+task main
+/task

@@ -1,0 +1,9 @@
+\\ ! was moved on line 6
+use screen
+task main
+    "x" -> new a
+    when yes
+        move a -> new b
+    /when
+    screen.say[a]
+/task

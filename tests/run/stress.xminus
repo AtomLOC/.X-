@@ -1,0 +1,97 @@
+\\ > 20000 done Box[label = item 19999, hits = 1]
+\\ > 3000 120
+\\ > stopped at 7: kept 7
+use screen
+
+record Box
+    label ~ text
+    hits ~ whole
+/record
+
+record Wide
+    a ~ whole
+    b ~ whole
+    c ~ whole
+    d ~ whole
+    e ~ whole
+    f ~ whole
+    g ~ whole
+    h ~ whole
+/record
+
+record Wider
+    a ~ Wide
+    b ~ Wide
+    c ~ Wide
+    d ~ Wide
+    e ~ Wide
+    f ~ Wide
+    g ~ Wide
+    h ~ Wide
+/record
+
+record Huge
+    a ~ Wider
+    b ~ Wider
+    c ~ Wider
+    d ~ Wider
+    e ~ Wider
+    f ~ Wider
+    g ~ Wider
+    h ~ Wider
+/record
+
+choice Stop
+    at[where ~ whole, note ~ text]
+/choice
+
+task make[n ~ whole] gives Box
+    give Box[label = "item {n}", hits = 0]
+/task
+
+task bump[change box ~ Box]
+    box.hits + 1 -> box.hits
+/task
+
+task spread[n ~ whole] gives Wide
+    give Wide[a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n]
+/task
+
+task big gives whole
+    spread[15] -> new w
+    Wider[a = w, b = w, c = w, d = w, e = w, f = w, g = w, h = w] -> new x
+    Huge[a = x, b = x, c = x, d = x, e = x, f = x, g = x, h = x] -> flex y
+    Huge[a = x, b = x, c = x, d = x, e = x, f = x, g = x, h = x] -> y
+    give y.h.h.h * 8
+/task
+
+task walk gives text else Stop
+    "kept" -> new keep
+    each i in 0 upto 100
+        "{i}" -> new s
+        when i is 7
+            fail Stop.at[i, "{keep} {s}"]
+        /when
+    /each
+    give copy keep
+/task
+
+task main
+    make[0] -> flex box
+    0 -> flex rounds
+    during rounds < 20000
+        make[rounds] -> box
+        bump[change box]
+        rounds + 1 -> rounds
+    /during
+    screen.say["{rounds} done {box}"]
+    screen.say["{big[] + 2880} {big[]}"]
+    attempt walk[] -> new t
+        screen.say[t]
+    failed why
+        choose why
+            on at[where, note]
+                screen.say["stopped at {where}: {note}"]
+        /choose
+    /attempt
+/task

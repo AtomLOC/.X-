@@ -1,0 +1,22 @@
+use screen
+record Body
+    x ~ whole
+    y ~ whole
+    vx ~ whole
+    vy ~ whole
+/record
+
+task step[change b ~ Body, pull ~ whole]
+    b.vx wrap+ (pull - b.x) / 16 -> b.vx
+    b.vy wrap+ (pull - b.y) / 16 -> b.vy
+    b.x wrap+ b.vx / 8 -> b.x
+    b.y wrap+ b.vy / 8 -> b.y
+/task
+
+task main
+    Body[x = 1000, y = -500, vx = 3, vy = 7] -> flex b
+    each i in 0 upto 30000000
+        step[change b, i mod 1000]
+    /each
+    screen.say["{b}"]
+/task

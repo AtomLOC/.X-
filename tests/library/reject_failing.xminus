@@ -1,0 +1,7 @@
+\\ ! cannot fail with `else`
+choice E
+    bad
+/choice
+public task f else E
+    fail E.bad
+/task

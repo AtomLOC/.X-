@@ -1,0 +1,6 @@
+\\ ! halt: underflow.xminus:5: number overflow
+\\ exit 70
+task main
+    0 -> flex n ~ natural
+    n - 1 -> n
+/task

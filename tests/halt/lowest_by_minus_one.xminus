@@ -1,0 +1,7 @@
+\\ ! halt: lowest_by_minus_one.xminus:6: number overflow
+\\ exit 70
+task main
+    -9223372036854775808 -> new n
+    -1 -> new d
+    n / d -> new q
+/task

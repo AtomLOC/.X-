@@ -1,0 +1,84 @@
+\\ > one two
+\\ > three
+\\ > k=v k=v done
+\\ > 4 Pair[left = z, right = z]
+\\ > got boom[deep]
+use screen
+
+record Pair
+    left ~ text
+    right ~ text
+/record
+
+choice Oops
+    boom[why ~ text]
+/choice
+
+task set_left[change p ~ Pair, to ~ text]
+    copy to -> p.left
+/task
+
+task forward[change p ~ Pair]
+    set_left[change p, "three"]
+/task
+
+task overwrite[change s ~ text]
+    "two" -> s
+/task
+
+task through[change p ~ Pair]
+    overwrite[change p.right]
+/task
+
+task risky[deep ~ truth] gives Pair else Oops
+    "deep" -> new word
+    when deep
+        fail Oops.boom[copy word]
+    /when
+    give Pair[left = copy word, right = copy word]
+/task
+
+task relay gives text else Oops
+    "held" -> new held
+    check risky[yes] -> new pair
+    give "{held} {pair}"
+/task
+
+task main
+    Pair[left = "one", right = "none"] -> flex p
+    through[change p]
+    screen.say["{p.left} {p.right}"]
+    forward[change p]
+    screen.say[p.left]
+
+    "k=v" -> flex a
+    move a -> new b
+    copy b -> a
+    copy a -> a
+    move a -> a
+    screen.say["{a} {b} done"]
+
+    0 -> flex n
+    each i in 0 upto 4
+        Pair[left = "z", right = "z"] -> new q
+        choose Oops.boom[copy q.left]
+            on boom[why]
+                each j in 0 upto 10
+                    "{why}{j}" -> new junk
+                    when junk is "z1"
+                        stop
+                    /when
+                /each
+        /choose
+        n + 1 -> n
+        when i is 3
+            screen.say["{n} {q}"]
+        /when
+    /each
+
+    attempt relay[] -> new text_out
+        screen.say[text_out]
+    failed why
+        screen.say["got {why}"]
+    /attempt
+/task

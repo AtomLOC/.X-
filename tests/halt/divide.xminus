@@ -1,0 +1,8 @@
+\\ ! halt: divide.xminus:7: division by zero
+\\ exit 70
+task zero gives whole
+    give 0
+/task
+task main
+    1 / zero[] -> new x
+/task

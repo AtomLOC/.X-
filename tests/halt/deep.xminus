@@ -1,0 +1,8 @@
+\\ ! tasks are nested too deeply
+\\ exit 70
+task down[n ~ whole] gives whole
+    give down[n + 1] + 1
+/task
+task main
+    down[0] -> new x
+/task

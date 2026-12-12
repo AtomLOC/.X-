@@ -1,0 +1,7 @@
+\\ ! write `change`
+task f[change a ~ whole]
+/task
+task main
+    1 -> flex x
+    f[x]
+/task

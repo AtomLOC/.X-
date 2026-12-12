@@ -1,0 +1,54 @@
+\\ > -3 -1 2 3 -1 1
+\\ > 255 0 -128 4294967295
+\\ > 18446744073709551615 -9223372036854775808
+\\ > yes no yes
+\\ > 5050 55 0
+\\ > 10 4 1
+use screen
+
+kind Small = whole8 -5..5
+
+task sum[limit ~ whole] gives whole
+    0 -> flex total
+    each i in 1 thru limit
+        total + i -> total
+    /each
+    give total
+/task
+
+task fib[n ~ whole] gives whole
+    when n < 2
+        give n
+    /when
+    give fib[n - 1] + fib[n - 2]
+/task
+
+task main
+    -7 -> new a
+    screen.say["{a / 2} {a / 2 + 2} {a mod 3} {7 mod 4} {7 mod -4 } {a mod -2 + 2}"]
+    255 -> new top ~ natural8
+    127 -> new high ~ whole8
+    0 -> new low ~ natural32
+    screen.say["{top} {top wrap+ 1} {high wrap+ 1} {low wrap- 1}"]
+    18446744073709551615 -> new most ~ natural
+    -9223372036854775808 -> new least
+    screen.say["{most} {least}"]
+    screen.say["{Small[2] < 3} {not yes} {a is -7 and (no or yes)}"]
+    screen.say["{sum[100]} {fib[10]} {sum[0]}"]
+    0 -> flex n
+    each i in 250 thru top
+        n + 1 -> n
+    /each
+    0 -> flex m
+    each i in 0 upto 4
+        m + 1 -> m
+    /each
+    each i in 3 thru 1
+        m + 100 -> m
+    /each
+    0 -> flex once
+    each i in most thru most
+        once + 1 -> once
+    /each
+    screen.say["{n + 4} {m} {once}"]
+/task

@@ -1,0 +1,10 @@
+use screen
+task fib[n ~ whole] gives whole
+    when n < 2
+        give n
+    /when
+    give fib[n - 1] + fib[n - 2]
+/task
+task main
+    screen.say["{fib[35]}"]
+/task
