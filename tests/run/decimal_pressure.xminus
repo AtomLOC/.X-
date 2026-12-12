@@ -1,0 +1,53 @@
+\\ More live decimals than there are registers, kept across tasks, foreign calls
+\\ and a library that halts while its own are in use.
+\\ > 3628800.0 253.0 10.0
+\\ > 42.0 0.0
+\\ > 0.5 1.5 2.5 3.5 4.5 5.5 6.5 7.5 8.5 9.5 10.5 11.5 12.5 13.5 14.5 15.5 16.5 17.5 18.5 19.5 20.5 21.5
+use screen
+
+foreign "reals"
+    task churn[x ~ real, stop_it ~ whole] gives real
+/foreign
+
+task same[x ~ real] gives real
+    give x
+/task
+
+task main
+    0.5 -> flex a
+    1.5 -> flex b
+    2.5 -> flex c
+    3.5 -> flex d
+    4.5 -> flex e
+    5.5 -> flex f
+    6.5 -> flex g
+    7.5 -> flex h
+    8.5 -> flex i
+    9.5 -> flex j
+    10.5 -> flex k
+    11.5 -> flex l
+    12.5 -> flex m
+    13.5 -> flex n
+    14.5 -> flex o
+    15.5 -> flex p
+    16.5 -> flex q
+    17.5 -> flex r
+    18.5 -> flex s
+    19.5 -> flex t
+    20.5 -> flex u
+    21.5 -> flex v
+    1.0 -> flex product
+    0.0 -> flex sum
+    each round_number in 1 thru 10
+        product * same[real[round_number]] -> product
+        sum + same[a] + b - b + c - c -> sum
+    /each
+    a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q + r + s + t + u + v + 11.0 -> new all
+    screen.say["{product} {all - 0.0 - 0.0 - 0.0} {sum + 5.0}"]
+    raw
+        churn[2.0, 0] -> new good
+        churn[2.0, 1] -> new bad
+        screen.say["{good} {bad}"]
+    /raw
+    screen.say["{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} {k} {l} {m} {n} {o} {p} {q} {r} {s} {t} {u} {v}"]
+/task

@@ -554,9 +554,8 @@ figure.
 
 The first two "without" figures come from the compiler before the optimiser existed.
 Decimals were timed later, on 12 December 2026, best of seven: `reals` (about 26 million
-steps of decimal arithmetic in a loop) took 313 ms in X- and 63 ms in Rust. X- is about five
-times slower here: the optimiser keeps decimals in integer registers, so every operation
-moves its values across and back.
+steps of decimal arithmetic in a loop) took 89 ms in X- and 56 ms in Rust. The optimiser
+keeps decimals in the decimal registers, and every result is still checked to be finite.
 
 These programs cannot show how X- does on large arrays, where Rust can process several
 items per instruction, and rows have not been timed. Tasks are not yet inlined into their

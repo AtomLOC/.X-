@@ -200,6 +200,20 @@ struct Asm {
         bytes({0x0F, 0xAF, static_cast<uint8_t>(0x84 | ((reg & 7) << 3)), 0x24});
         imm32(disp);
     }
+    // An instruction on two registers, one or both of them decimal ones.
+    void sse(uint8_t prefix, uint8_t opcode, int reg, int rm, bool wide = false) {
+        if (prefix) byte(prefix);
+        const uint8_t rex = static_cast<uint8_t>(0x40 | (wide ? 8 : 0) | (reg >= 8 ? 4 : 0) | (rm >= 8 ? 1 : 0));
+        if (rex != 0x40) byte(rex);
+        bytes({0x0F, opcode, static_cast<uint8_t>(0xC0 | ((reg & 7) << 3) | (rm & 7))});
+    }
+    // The same with a slot on the stack as the second operand.
+    void sse_slot(uint8_t prefix, uint8_t opcode, int reg, int32_t disp) {
+        byte(prefix);
+        if (reg >= 8) byte(0x44);
+        bytes({0x0F, opcode, static_cast<uint8_t>(0x84 | ((reg & 7) << 3)), 0x24});
+        imm32(disp);
+    }
     void imul_imm(int reg, int rm, int64_t v) {
         rr(0x69, reg, rm);
         imm32(v);
@@ -617,6 +631,7 @@ struct Gen {
         a.bytes({0x48, 0x83, 0xC4, 40});  // add rsp, 40
         a.bytes({0x31, 0xC0});            // xor eax, eax
         a.bytes({0x0F, 0x57, 0xC0});      // xorps xmm0, xmm0
+        restore_host_decimals();
         restore_host_registers();
     }
 
@@ -630,6 +645,27 @@ struct Gen {
     }
     void save_host_registers() {
         for (int reg : {int(RBX), int(RSI), int(RDI), 12, 13, 14, 15}) a.push(reg);
+    }
+    // A halt skips the tasks' own restoring, so an export keeps the host's
+    // xmm6 to xmm15 itself, all 128 bits of each.
+    int32_t host_decimal_bytes() const { return host_decimals ? 160 : 0; }
+    void move_host_decimals(uint8_t opcode) {
+        for (int x = 6; x < 16; x++) {
+            if (x >= 8) a.byte(0x44);
+            a.bytes({0x0F, opcode, static_cast<uint8_t>(0x84 | ((x & 7) << 3)), 0x24});
+            a.imm32(16 * (x - 6));
+        }
+    }
+    void save_host_decimals() {
+        if (!host_decimals) return;
+        a.sub_rsp(160);
+        move_host_decimals(0x11);  // movups [rsp+..], xmm
+    }
+    void restore_host_decimals() {
+        if (!host_decimals) return;
+        move_host_decimals(0x10);
+        a.bytes({0x48, 0x81, 0xC4});  // add rsp, 160
+        a.imm32(160);
     }
     void restore_host_registers() {
         for (int reg : {15, 14, 13, 12, int(RDI), int(RSI), int(RBX)}) a.pop(reg);
@@ -712,10 +748,11 @@ struct Gen {
         }
         a.push_frame();
         save_host_registers();
+        save_host_decimals();
         a.sub_rsp(frame);
 
         lock();
-        a.lea(RAX, RBP, -56);
+        a.lea(RAX, RBP, -56 - host_decimal_bytes());
         a.rip_store(Fixup::Data, kSavedRspSlot, RAX);
         a.bytes({0x31, 0xC0});
         a.rip_store(Fixup::Data, kErrorSlot, RAX);
@@ -798,7 +835,8 @@ struct Gen {
             xmm0_from(RAX);
             if (e.result.width == 32) a.bytes({0xF2, 0x0F, 0x5A, 0xC0});
         }
-        a.lea(RSP, RBP, -56);
+        a.lea(RSP, RBP, -56 - host_decimal_bytes());
+        restore_host_decimals();
         restore_host_registers();
 
         for (const Stub& s : stubs) {
@@ -1070,22 +1108,30 @@ struct Gen {
     int32_t out_bytes = 0;  // room for outgoing arguments, below the slots
     const XFunc* fn = nullptr;
     std::vector<int> saved;  // registers this task must give back unchanged
+    std::vector<int> saved_decimals;  // and decimal ones, kept in the frame
+    int32_t decimals_at = 0;          // where, from rsp
+    bool host_decimals = false;       // whether an export must keep the host's
     std::vector<Stub> stubs;
     std::vector<std::pair<uint32_t, uint32_t>> stub_reasons;  // text -> rdata
     std::vector<uint32_t> foreign_slots;                      // per import, its place in the tables
     uint32_t lib_fail = 0;
 
     // A slot lives in a register or on the stack, as the optimiser chose.
-    int reg_of(int32_t s) const { return fn->regs[s] >= 0 ? fn->regs[s] : -1; }
+    // Registers from 16 up are the decimal ones: `xmm_of` gives their number.
+    int reg_of(int32_t s) const { return fn->regs[s] >= 0 && fn->regs[s] < 16 ? fn->regs[s] : -1; }
+    int xmm_of(int32_t s) const { return fn->regs[s] >= 16 ? fn->regs[s] - 16 : -1; }
     int32_t slot(int32_t s) const { return out_bytes + 8 * s; }
     void get(int reg, int32_t s) {
         int r = reg_of(s);
-        if (r < 0) a.load(reg, RSP, slot(s));
+        if (xmm_of(s) >= 0) a.sse(0x66, 0x7E, xmm_of(s), reg, true);  // movq reg, xmm
+        else if (r < 0) a.load(reg, RSP, slot(s));
         else if (r != reg) a.mov(reg, r);
     }
     void put(int32_t s, int reg) {
         int r = fn->regs[s];
-        if (r >= 0) {
+        if (r >= 16) {
+            a.sse(0x66, 0x6E, r - 16, reg, true);  // movq xmm, reg
+        } else if (r >= 0) {
             if (r != reg) a.mov(r, reg);
         } else if (r == -1) {
             a.store(RSP, slot(s), reg);
@@ -1105,10 +1151,36 @@ struct Gen {
         if (in.b < 0) a.mov_imm(reg, in.imm2);
         else get(reg, in.b);
     }
+    // A decimal register holding a slot: its own, or `spare` after loading it.
+    int in_decimal(int32_t s, int spare) {
+        if (xmm_of(s) >= 0) return xmm_of(s);
+        load_decimal(spare, s);
+        return spare;
+    }
+    void load_decimal(int x, int32_t s) {
+        if (xmm_of(s) >= 0) {
+            if (xmm_of(s) != x) a.sse(0x66, 0x28, x, xmm_of(s));  // movapd
+        } else if (reg_of(s) >= 0) {
+            a.sse(0x66, 0x6E, x, reg_of(s), true);
+        } else {
+            a.sse_slot(0xF2, 0x10, x, slot(s));  // movsd
+        }
+    }
+    void store_decimal(int32_t s, int x) {
+        if (xmm_of(s) >= 0) {
+            if (xmm_of(s) != x) a.sse(0x66, 0x28, xmm_of(s), x);
+        } else if (reg_of(s) >= 0) {
+            a.sse(0x66, 0x7E, x, reg_of(s), true);
+        } else if (fn->regs[s] == -1) {
+            a.sse_slot(0xF2, 0x11, x, slot(s));
+        }
+    }
+
     // w = w <op> b, for add, subtract and compare.
     void alu(uint8_t opcode, int extension, int w, const XInst& in) {
         if (in.b >= 0) {
             if (reg_of(in.b) >= 0) a.rr(opcode, w, reg_of(in.b));
+            else if (xmm_of(in.b) >= 0) { get(RCX, in.b); a.rr(opcode, w, RCX); }
             else a.mem(opcode, w, RSP, slot(in.b));
         } else if (fits32(in.imm2)) {
             a.with_imm(extension, w, in.imm2);
@@ -1120,6 +1192,7 @@ struct Gen {
     void signed_multiply(int w, const XInst& in) {
         if (in.b >= 0) {
             if (reg_of(in.b) >= 0) a.imul(w, reg_of(in.b));
+            else if (xmm_of(in.b) >= 0) { get(RCX, in.b); a.imul(w, RCX); }
             else a.imul_slot(w, slot(in.b));
         } else if (fits32(in.imm2)) {
             a.imul_imm(w, w, in.imm2);
@@ -1348,6 +1421,8 @@ struct Gen {
     }
 
     void epilogue() {
+        for (size_t i = 0; i < saved_decimals.size(); i++)
+            a.sse_slot(0xF2, 0x10, saved_decimals[i], decimals_at + static_cast<int32_t>(8 * i));
         if (saved.empty()) {
             a.leave_ret();
             return;
@@ -1373,6 +1448,14 @@ struct Gen {
                 break;
             }
             case X_COPY: {
+                if (xmm_of(in.a) >= 0 && fn->regs[in.dst] != -2) {
+                    store_decimal(in.dst, xmm_of(in.a));
+                    break;
+                }
+                if (xmm_of(in.dst) >= 0) {
+                    load_decimal(xmm_of(in.dst), in.a);
+                    break;
+                }
                 if (reg_of(in.a) >= 0) {
                     put(in.dst, reg_of(in.a));
                     break;
@@ -1565,11 +1648,8 @@ struct Gen {
             case X_FCMP: {
                 static const CC ordered[] = {E, NE, B, BE, A, AE};
                 if (in.sub > X_GE) return false;
-                get(RAX, in.a);
-                get(RCX, in.b);
-                xmm0_from(RAX);
-                xmm1_from(RCX);
-                a.bytes({0x66, 0x0F, 0x2E, 0xC1});  // ucomisd: no value is ever unordered
+                const int left = in_decimal(in.a, 0);
+                a.sse(0x66, 0x2E, left, in_decimal(in.b, 1));  // ucomisd: no value is ever unordered
                 a.bytes({0x0F, static_cast<uint8_t>(0x90 | ordered[in.sub]), 0xC0});
                 a.bytes({0x0F, 0xB6, 0xC0});
                 put(in.dst, RAX);
@@ -1637,7 +1717,18 @@ struct Gen {
             }
         }
 
-        uint64_t size = (uint64_t(args) + f.nslots) * 8;
+        saved_decimals.clear();
+        for (int x = 6; x < 16; x++) {
+            for (uint32_t s = 0; s < f.nslots; s++) {
+                if (f.regs[s] == 16 + x) {
+                    saved_decimals.push_back(x);
+                    break;
+                }
+            }
+        }
+        decimals_at = out_bytes + static_cast<int32_t>(8 * f.nslots);
+
+        uint64_t size = (uint64_t(args) + f.nslots + saved_decimals.size()) * 8;
         size = (size + 15) & ~uint64_t(15);
         if (saved.size() % 2) size += 8;  // keep the stack 16-byte aligned
         if (size > kStackReserve / 2) return false;
@@ -1668,6 +1759,8 @@ struct Gen {
         } else if (frame) {
             a.sub_rsp(frame);
         }
+        for (size_t i = 0; i < saved_decimals.size(); i++)
+            a.sse_slot(0xF2, 0x11, saved_decimals[i], decimals_at + static_cast<int32_t>(8 * i));
         // Slots read before they are written start at zero.
         if (f.nzero > 16 && f.nzero == f.nslots) {
             a.push(RDI);  // it may belong to the caller
@@ -1679,7 +1772,8 @@ struct Gen {
         } else {
             for (uint32_t i = 0; i < f.nzero; i++) {
                 int32_t s = static_cast<int32_t>(f.zero[i]);
-                if (f.regs[s] >= 0) a.clear(f.regs[s]);
+                if (f.regs[s] >= 16) a.sse(0x66, 0x57, f.regs[s] - 16, f.regs[s] - 16);  // xorpd
+                else if (f.regs[s] >= 0) a.clear(f.regs[s]);
                 else if (f.regs[s] == -1) a.store_imm(RSP, slot(s), 0);
             }
         }
@@ -1719,6 +1813,12 @@ struct Gen {
         a.image.data_size = kDataSize;
         a.image.stack_reserve = kStackReserve;
         data();
+        // Decided before any code, since the halt path and every export must agree.
+        for (uint32_t f = 0; f < program.nfuncs && program.library; f++) {
+            for (uint32_t s = 0; s < program.funcs[f].nslots; s++) {
+                if (program.funcs[f].regs[s] >= 16 + 6) host_decimals = true;
+            }
+        }
         foreign_imports();
         func_label = a.new_label();
         for (uint32_t i = 1; i < program.nfuncs; i++) a.new_label();
