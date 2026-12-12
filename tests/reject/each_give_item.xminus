@@ -1,0 +1,9 @@
+\\ ! write `copy` to give back your own
+task f[a ~ list of list of whole] gives list of whole
+    each x in a
+        give x
+    /each
+    give {}
+/task
+task main
+/task

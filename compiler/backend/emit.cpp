@@ -885,6 +885,7 @@ struct Gen {
                 if (in.op == X_LIB && in.imm >= 0 && in.imm < L_COUNT) used_lib[in.imm] = true;
             }
         }
+        if (used_lib[L_SPLIT]) used_lib[L_BLOCK] = true;  // split makes a list
         std::vector<std::pair<size_t, size_t>> wanted;
         for (uint32_t i = 0; i < program.nimports; i++) {
             std::string name(program.imports[i].library.ptr, program.imports[i].library.len);

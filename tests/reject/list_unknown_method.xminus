@@ -1,0 +1,5 @@
+\\ ! has nothing called
+task main
+    {1} -> new a
+    a.shuffle[]
+/task

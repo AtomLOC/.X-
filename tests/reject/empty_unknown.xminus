@@ -1,0 +1,4 @@
+\\ ! say what this empty list holds
+task main
+    {} -> new a
+/task

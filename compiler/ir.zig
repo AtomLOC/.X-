@@ -68,7 +68,7 @@ pub const BitOp = enum(u8) { and_, or_, xor, not_, left, right };
 pub const Lib = enum(u8) {
     text_size, text_slice, text_find, text_compare, text_upper, text_lower, text_whole, text_real,
     text_code, text_letter, real_text, read_line, arg_count, arg, exit, random, seed,
-    floor, ceil, sin, cos, tan, log, exp, pow, atan2,
+    floor, ceil, sin, cos, tan, log, exp, pow, atan2, block, block_free, hash, join, split,
 };
 
 pub const Cond = enum(u8) { eq, ne, lt, le, gt, ge };

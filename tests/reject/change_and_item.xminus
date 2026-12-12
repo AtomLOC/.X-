@@ -1,0 +1,7 @@
+\\ ! is passed twice
+task two[change a ~ list of list of whole, b ~ list of whole]
+/task
+task main
+    {{1}} -> flex a
+    two[change a, a#0]
+/task

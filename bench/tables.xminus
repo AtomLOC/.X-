@@ -1,0 +1,18 @@
+\\ Tables: putting in and looking up number keys.
+use screen
+
+task main
+    {} -> flex t ~ table of whole to whole
+    each i in 0 upto 500000
+        i -> t#(i * 7919)
+    /each
+    0 -> flex total
+    each pass in 0 upto 10
+        each i in 0 upto 500000
+            when t.has[i * 7919]
+                total + t#(i * 7919) -> total
+            /when
+        /each
+    /each
+    screen.say["{t.size} {total}"]
+/task

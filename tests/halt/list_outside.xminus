@@ -1,0 +1,7 @@
+\\ ! halt: list_outside.xminus:6: item outside the list
+\\ exit 70
+use screen
+task main
+    {1, 2} -> new xs
+    screen.say["{xs#2}"]
+/task

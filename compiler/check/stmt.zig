@@ -80,6 +80,8 @@ pub fn outgoing(self: *Checker, e: *const ast.Expr, want: *Type) Error!Value {
         if (try self.place(e)) |p| {
             if (p.type.holds and !(e.data == .name and self.f.locals.items[p.local].owned()))
                 return self.d.fail(e.line, "this value is borrowed or part of another; write `copy` to give back your own", .{});
+            // An owned list is handed over rather than copied and then thrown away.
+            if (p.type.deep) return self.fit(try self.moveOut(e, e.line), want, e.line);
             return self.fit(try self.read(p), want, e.line);
         }
     }
@@ -118,6 +120,8 @@ pub fn sequence(self: *Checker, body: []const ast.Stmt) Error!bool {
     for (body) |s| {
         if (left) return self.d.fail(s.line, "this line can never run", .{});
         const mark = self.f.temps.items.len;
+        const locks = self.f.locks.items.len;
+        defer self.f.locks.shrinkRetainingCapacity(locks);
         left = try self.statement(s);
         if (left) {
             self.f.temps.shrinkRetainingCapacity(mark);
@@ -131,6 +135,8 @@ pub fn sequence(self: *Checker, body: []const ast.Stmt) Error!bool {
 /// A condition, with its temporaries already released.
 pub fn condition(self: *Checker, e: *const ast.Expr) Error!u32 {
     const mark = self.f.temps.items.len;
+    const locks = self.f.locks.items.len;
+    defer self.f.locks.shrinkRetainingCapacity(locks);
     const v = try self.value(e, &types.truth, .borrow);
     const flag = try self.slots(1);
     try self.copyWords(flag, v.slot, 1);
@@ -217,6 +223,10 @@ pub fn statement(self: *Checker, s: ast.Stmt) Error!bool {
         },
         .each => |e| {
             try self.eachStatement(e.name, e.from, e.to, e.inclusive, e.body, line);
+            return false;
+        },
+        .each_in => |e| {
+            try self.eachItem(e.name, e.source, e.body, line);
             return false;
         },
         .stop, .skip => {
@@ -344,6 +354,90 @@ pub fn eachStatement(self: *Checker, name: []const u8, from: *const ast.Expr, to
     self.restore(loop.exit);
 }
 
+/// `each item in items`: the item is looked at where it is, so nothing is copied
+/// and the list cannot change while the loop runs.
+pub fn eachItem(self: *Checker, name: []const u8, source: *const ast.Expr, body: []const ast.Stmt, line: u32) Error!void {
+    const locks = self.f.locks.items.len;
+    var subject: Value = undefined;
+    var row_place: ?Place = null;
+    if (self.staticType(source) != null) {
+        const p = (try self.place(source)) orelse return self.d.fail(line, "`each` goes over a row, list or table", .{});
+        try self.lock(p.local);
+        if (p.type.tag == .row) row_place = p;
+        subject = .{ .slot = if (p.type.tag == .row) p.slot else try self.wordOf(p), .type = p.type };
+    } else {
+        subject = try self.value(source, null, .borrow);
+    }
+    const t = subject.type;
+    const elem: *Type = switch (t.tag) {
+        .row, .list => t.elem.?,
+        .table => t.key.?,
+        else => return self.d.fail(line, "`each` goes over a row, list or table, not `{s}`", .{t.name}),
+    };
+
+    var count: u32 = undefined;
+    var items: u32 = 0;
+    var stride = elem.words;
+    if (t.tag == .row) {
+        count = try self.slots(1);
+        try self.setConst(count, t.len);
+    } else {
+        var list = subject.slot;
+        if (t.tag == .table) {
+            // The keys sit at the front of each entry.
+            stride = t.entry.?.words;
+            list = try self.slots(1);
+            try self.setConst(list, 0);
+            const none = self.newLabel();
+            try self.jumpIfZero(subject.slot, none);
+            try self.emit(.{ .op = .load, .dst = idx(list), .a = idx(subject.slot), .imm = 0 });
+            try self.label(none);
+        }
+        count = try self.listSize(list);
+        items = try self.itemsOf(list);
+    }
+
+    const top = self.newLabel();
+    const step = self.newLabel();
+    const end = self.newLabel();
+    var loop = try self.openLoop(end, step);
+    const before = self.f.locals.items.len;
+    const i = try self.addLocal(name, elem, .read_param, line);
+    const slot = self.f.locals.items[i].slot;
+    const n = try self.slots(1);
+    try self.setConst(n, 0);
+    const flag = try self.slots(1);
+    try self.label(top);
+    try self.emit(.{ .op = .cmp, .sub = @backingInt(ir.Cond.lt), .sign = 1, .dst = idx(flag), .a = idx(n), .b = idx(count) });
+    try self.jumpIfZero(flag, end);
+    const pointer = try self.slots(1);
+    if (t.tag == .row) {
+        if (row_place != null and row_place.?.indirect) {
+            try self.emit(.{ .op = .addi, .dst = idx(pointer), .a = idx(row_place.?.slot), .imm = row_place.?.offset });
+        } else if (row_place) |p| {
+            try self.emit(.{ .op = .addr, .dst = idx(pointer), .a = idx(p.slot), .imm = p.offset, .imm2 = t.words });
+        } else {
+            try self.emit(.{ .op = .addr, .dst = idx(pointer), .a = idx(subject.slot), .imm2 = t.words });
+        }
+        try self.emit(.{ .op = .index, .dst = idx(pointer), .a = idx(pointer), .b = idx(n), .imm = stride });
+    } else {
+        try self.emit(.{ .op = .index, .dst = idx(pointer), .a = idx(items), .b = idx(n), .imm = stride });
+    }
+    var k: u32 = 0;
+    while (k < elem.words) : (k += 1)
+        try self.emit(.{ .op = .load, .dst = idx(slot + k), .a = idx(pointer), .imm = k });
+    _ = try self.loopBody(&loop, body, line);
+    try self.label(step);
+    const one = try self.slots(1);
+    try self.setConst(one, 1);
+    try self.emit(.{ .op = .add, .width = 64, .sign = 1, .dst = idx(n), .a = idx(n), .b = idx(one), .line = line });
+    try self.jump(top);
+    try self.label(end);
+    self.f.locals.shrinkRetainingCapacity(before);
+    self.restore(loop.exit);
+    self.f.locks.shrinkRetainingCapacity(locks);
+}
+
 pub fn chooseStatement(self: *Checker, subject: *const ast.Expr, arms: []const ast.ChooseArm, otherwise: ?[]const ast.Stmt, line: u32) Error!bool {
     const v = try self.value(subject, null, .borrow);
     const t = v.type;
@@ -371,10 +465,12 @@ pub fn chooseStatement(self: *Checker, subject: *const ast.Expr, arms: []const a
         try self.jumpIfZero(match, next);
         self.restore(at_entry);
         for (arm.binds, 0..) |bind_name, k| {
-            const i = try self.addLocal(bind_name, fields[k].type, .fixed, arm.line);
+            // A list inside is looked at where it is; `copy` takes one away.
+            const borrowed = fields[k].type.deep;
+            const i = try self.addLocal(bind_name, fields[k].type, if (borrowed) .read_param else .fixed, arm.line);
             const slot = self.f.locals.items[i].slot;
             try self.copyWords(slot, v.slot + fields[k].offset, fields[k].type.words);
-            try self.counted(.retain, slot, fields[k].type);
+            if (!borrowed) try self.counted(.retain, slot, fields[k].type);
         }
         const left = try self.sequence(arm.body);
         if (!left) {
@@ -419,10 +515,11 @@ pub fn attemptMaybe(self: *Checker, a: anytype, line: u32) Error!bool {
     try self.jumpIfZero(v.slot, missing);
 
     if (a.name) |name| {
-        const i = try self.addLocal(name, held, if (a.flex) .flex else .fixed, line);
+        if (held.deep and a.flex) return self.d.fail(line, "`flex` would copy this; name it with `new`, then `copy` what you want to change", .{});
+        const i = try self.addLocal(name, held, if (held.deep) .read_param else if (a.flex) .flex else .fixed, line);
         const slot = self.f.locals.items[i].slot;
         try self.copyWords(slot, v.slot + 1, held.words);
-        try self.counted(.retain, slot, held);
+        if (!held.deep) try self.counted(.retain, slot, held);
     }
     const ok_left = try self.sequence(a.ok);
     if (!ok_left) try self.releaseLocals(n);
@@ -541,6 +638,15 @@ pub fn bindStatement(self: *Checker, is_check: bool, source: *const ast.Expr, de
                     return;
                 }
             },
+            .method => |m| {
+                produced = try self.methodValue(m.base, m.name, c.args, line);
+                if (produced == null) {
+                    if (dest != null) return self.d.fail(line, "`{s}` gives nothing back", .{m.name});
+                    return;
+                }
+                // What `remove` gives back may be dropped.
+                if (dest == null and std.mem.eql(u8, m.name, "remove")) return;
+            },
             else => {},
         }
     }
@@ -550,9 +656,29 @@ pub fn bindStatement(self: *Checker, is_check: bool, source: *const ast.Expr, de
         return self.d.fail(line, "this value is not used; give it a name with `->`", .{});
     };
 
+    // Locks already held, such as a loop going over the target.
+    const locks = self.f.locks.items.len;
     if (d.decl == .assign) {
-        target = try self.assignable(d.target, line);
-        want = target.?.type;
+        // A target inside a list is found after the value, which may move the list.
+        var late = false;
+        var walk = d.target;
+        while (true) {
+            switch (walk.data) {
+                .field => |f| walk = f.base,
+                .index => |x| {
+                    const holder = self.staticType(x.base);
+                    late = late or (holder != null and (holder.?.tag == .list or holder.?.tag == .table));
+                    walk = x.base;
+                },
+                else => break,
+            }
+        }
+        if (late and produced == null) {
+            want = self.staticType(d.target);
+        } else {
+            target = try self.assignable(d.target, line, true);
+            want = target.?.type;
+        }
     }
     if (produced) |p| {
         produced = try self.fit(p, want, line);
@@ -563,6 +689,9 @@ pub fn bindStatement(self: *Checker, is_check: bool, source: *const ast.Expr, de
     const v = produced.?;
 
     if (d.decl == .assign) {
+        if (target == null) target = try self.assignable(d.target, line, true);
+        if (target.?.type != v.type and target.?.type != v.type.base) return self.mismatch(v.type, target.?.type, line);
+        try self.unlocked(target.?.local, locks, line);
         // The source may have moved the target, so look it up again.
         const local = &self.f.locals.items[target.?.local];
         if (local.moved != 0 and d.target.data != .name) return self.d.fail(line, "`{s}` was moved; assign the whole value", .{local.name});
@@ -575,7 +704,7 @@ pub fn bindStatement(self: *Checker, is_check: bool, source: *const ast.Expr, de
 }
 
 /// The place on the right of a bare `->`. A moved name may be given a new value.
-pub fn assignable(self: *Checker, e: *const ast.Expr, line: u32) Error!Place {
+pub fn assignable(self: *Checker, e: *const ast.Expr, line: u32, make: bool) Error!Place {
     var root = e;
     while (true) {
         switch (root.data) {
@@ -592,6 +721,12 @@ pub fn assignable(self: *Checker, e: *const ast.Expr, line: u32) Error!Place {
         return self.d.fail(line, "`{s}` is not flexible, so it cannot change", .{local.name});
     if (e.data == .name)
         return .{ .indirect = local.how == .change_param, .slot = local.slot, .offset = 0, .type = local.type, .local = i };
+    // `value -> table#key` adds the key when it is not there yet.
+    if (make and e.data == .index) {
+        if (try self.place(e.data.index.base)) |base| {
+            if (base.type.tag == .table) return self.item(base, e.data.index.at, line, true);
+        }
+    }
     return (try self.place(e)) orelse self.d.fail(line, "only a name or a field can receive a value", .{});
 }
 

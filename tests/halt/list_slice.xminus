@@ -1,0 +1,7 @@
+\\ ! halt: list_slice.xminus:6: outside the list
+\\ exit 70
+task main
+    {1, 2, 3} -> new xs
+    2 -> new from
+    xs.slice[from, 2] -> new ys
+/task

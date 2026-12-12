@@ -1,0 +1,67 @@
+\\ Counts the words typed in and lists them, most used first.
+\\ Uses lists, a table, `each` and a record.
+\\ < the cat saw the dog
+\\ < the dog ran
+\\ > 8 words, 5 different
+\\ > the 3
+\\ > dog 2
+\\ > cat 1
+\\ > ran 1
+\\ > saw 1
+use screen
+
+record Word
+    spelling ~ text
+    count ~ whole
+/record
+
+task read_words[] gives list of text
+    {} -> flex words ~ list of text
+    " " -> new space
+    forever
+        attempt screen.read[] -> new line
+            text.split[line, space] -> new parts
+            each part in parts
+                when part.size > 0
+                    words.add[text.lower[part]]
+                /when
+            /each
+        failed
+            stop
+        /attempt
+    /forever
+    give words
+/task
+
+task tally[words ~ list of text] gives table of text to whole
+    {} -> flex counts ~ table of text to whole
+    each word in words
+        when counts.has[word]
+            counts#word + 1 -> counts#word
+        otherwise
+            1 -> counts#word
+        /when
+    /each
+    give counts
+/task
+
+task main
+    read_words[] -> new words
+    tally[words] -> new counts
+    screen.say["{words.size} words, {counts.size} different"]
+
+    counts.keys[] -> flex spellings
+    spellings.sort[]
+    {} -> flex ranked ~ list of Word
+    each spelling in spellings
+        counts#spelling -> new count
+        0 -> flex at
+        during at < ranked.size and ranked#at.count >= count
+            at + 1 -> at
+        /during
+        ranked.insert[at, Word[spelling = copy spelling, count = count]]
+    /each
+    each word in ranked
+        screen.say["{word.spelling} {word.count}"]
+    /each
+/task

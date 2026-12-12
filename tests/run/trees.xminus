@@ -1,0 +1,82 @@
+\\ Records and choices that hold lists of themselves.
+\\ > 15 7 yes
+\\ > copy 15 changed 115
+\\ > expression 20
+\\ > built 2047 2047
+use screen
+
+record Node
+    value ~ whole
+    kids ~ list of Node
+/record
+
+choice Expr
+    number[value ~ whole]
+    add[parts ~ list of Expr]
+    times[parts ~ list of Expr]
+/choice
+
+task sum[node ~ Node] gives whole
+    node.value -> flex total
+    each kid in node.kids
+        total + sum[kid] -> total
+    /each
+    give total
+/task
+
+task count[node ~ Node] gives whole
+    1 -> flex n
+    each kid in node.kids
+        n + count[kid] -> n
+    /each
+    give n
+/task
+
+task build[depth ~ whole] gives Node
+    Node[value = 1, kids = {}] -> flex node
+    when depth > 0
+        node.kids.add[build[depth - 1]]
+        node.kids.add[build[depth - 1]]
+    /when
+    give node
+/task
+
+task eval[e ~ Expr] gives whole
+    0 -> flex result
+    choose e
+        on number[n]
+            n -> result
+        on add[parts]
+            each p in parts
+                result + eval[p] -> result
+            /each
+        on times[parts]
+            1 -> result
+            each p in parts
+                result * eval[p] -> result
+            /each
+    /choose
+    give result
+/task
+
+task main
+    Node[value = 1, kids = {}] -> flex root
+    Node[value = 2, kids = {Node[value = 4, kids = {}]}] -> flex left
+    Node[value = 8, kids = {}] -> flex right
+    root.kids.add[move left]
+    root.kids.add[move right]
+    sum[root] -> new all
+    count[root] -> new nodes
+    screen.say["{all} {all - 8} {nodes is 4}"]
+    copy root -> flex twin
+    100 + twin.kids#0.kids#0.value -> twin.kids#0.kids#0.value
+    screen.say["copy {sum[root]} changed {sum[twin]}"]
+
+    Expr.add[{Expr.number[2], Expr.number[3]}] -> new five
+    Expr.times[{copy five, Expr.number[4]}] -> new twenty
+    screen.say["expression {eval[twenty]}"]
+
+    build[10] -> new big
+    copy big -> new again
+    screen.say["built {sum[big]} {count[again]}"]
+/task

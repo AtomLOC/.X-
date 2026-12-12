@@ -74,6 +74,11 @@ pub const Parser = struct {
         e.* = .{ .line = line, .data = data };
         const below: u32 = switch (e.data) {
             .number, .real, .none, .truth, .name => 0,
+            .list => |items| blk: {
+                var tallest: u32 = 0;
+                for (items) |item| tallest = @max(tallest, item.height);
+                break :blk tallest;
+            },
             .text => |parts| blk: {
                 var most: u32 = 0;
                 for (parts) |part| switch (part) {
@@ -242,7 +247,26 @@ pub const Parser = struct {
             row.* = .{ .len = len, .elem = try self.typeRef() };
             return .{ .name = "row", .line = t.line, .row = row };
         }
-        const unsupported = [_][]const u8{ "list", "table", "lane", "pool", "guarded", "handle", "address", "gpu" };
+        if (std.mem.eql(u8, t.lexeme, "list") and self.isWord("of")) {
+            try self.enter();
+            defer self.depth -= 1;
+            _ = self.advance();
+            const elem = try self.arena.create(ast.TypeRef);
+            elem.* = try self.typeRef();
+            return .{ .name = "list", .line = t.line, .list = elem };
+        }
+        if (std.mem.eql(u8, t.lexeme, "table") and self.isWord("of")) {
+            try self.enter();
+            defer self.depth -= 1;
+            _ = self.advance();
+            const table = try self.arena.create(ast.Table);
+            table.key = try self.typeRef();
+            if (!self.isWord("to")) return self.d.fail(t.line, "expected `to` and the kind each key leads to", .{});
+            _ = self.advance();
+            table.value = try self.typeRef();
+            return .{ .name = "table", .line = t.line, .table = table };
+        }
+        const unsupported = [_][]const u8{ "lane", "pool", "guarded", "handle", "address", "gpu" };
         for (unsupported) |u| {
             if (std.mem.eql(u8, t.lexeme, u))
                 return self.d.fail(t.line, "`{s}` is not supported by this compiler yet", .{u});
@@ -422,7 +446,10 @@ pub const Parser = struct {
                 if (self.accept(.kw_thru)) {
                     inclusive = true;
                 } else if (!self.accept(.kw_upto)) {
-                    return self.d.fail(line, "expected `thru` or `upto`; looping over a list is not supported yet", .{});
+                    try self.endLine();
+                    const items = try self.block();
+                    try self.closeBlock("each", line);
+                    return .{ .line = line, .data = .{ .each_in = .{ .name = loop_name, .source = from, .body = items } } };
                 }
                 const to = try self.expr();
                 try self.endLine();
@@ -757,7 +784,15 @@ pub const Parser = struct {
                 if (!std.math.isFinite(value)) return self.d.fail(t.line, "this number is too large", .{});
                 return self.create(t.line, .{ .real = value });
             },
-            .lbrace => return self.d.fail(t.line, "lists are not supported by this compiler yet", .{}),
+            .lbrace => {
+                var items: std.ArrayList(*ast.Expr) = .empty;
+                while (self.peek().tag != .rbrace) {
+                    try items.append(self.arena, try self.expr());
+                    if (!self.accept(.comma)) break;
+                }
+                _ = try self.expect(.rbrace, "`}`");
+                return self.create(t.line, .{ .list = items.items });
+            },
             else => return self.d.fail(t.line, "expected a value{s}", .{try self.found(t)}),
         }
     }

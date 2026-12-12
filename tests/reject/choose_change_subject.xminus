@@ -1,0 +1,13 @@
+\\ ! something is still looking inside it
+choice Pick
+    many[items ~ list of whole]
+    nothing
+/choice
+task main
+    Pick.many[{1}] -> flex p
+    choose p
+        on many[items]
+            Pick.nothing -> p
+        on nothing
+    /choose
+/task

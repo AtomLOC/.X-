@@ -1,0 +1,6 @@
+\\ ! was moved on line
+task main
+    {1} -> new a
+    move a -> new b
+    a.size -> new n
+/task

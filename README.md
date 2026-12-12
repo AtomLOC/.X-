@@ -12,7 +12,7 @@ task main
 ```
 
 It has whole and decimal numbers, text, records, choices, rows, `maybe`, typed input,
-program arguments, and `math`, `bits` and `text` tools. Lists and tables are not built yet.
+program arguments, lists, tables, and `math`, `bits` and `text` tools.
 
 ## Use
 
@@ -94,6 +94,6 @@ both with and without the optimiser.
 | `compiler/optimize.zig` | folding, copy removal, register allocation |
 | `compiler/backend/emit.cpp`, `runtime_library.hpp` | x86-64 machine code and the small runtime |
 | `compiler/backend/pe.cpp` | the Windows `.exe` or `.dll` file |
-| `examples/` | `hello`, `safety` and `marks` build today; the other three need features not built yet |
+| `examples/` | `hello`, `safety`, `marks` and `words` build today; the other three need features not built yet |
 | `bench/` | the programs timed in SPEC section 16 |
 | `games/` | `snake.xminus`, a game written in X- |

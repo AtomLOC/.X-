@@ -1,0 +1,5 @@
+\\ ! is not copied silently
+task main
+    {1} -> new a
+    a -> new b
+/task

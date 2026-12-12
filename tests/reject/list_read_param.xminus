@@ -1,0 +1,6 @@
+\\ ! is not flexible
+task f[a ~ list of whole]
+    a.add[2]
+/task
+task main
+/task

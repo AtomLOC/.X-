@@ -1,0 +1,7 @@
+\\ ! is not flexible
+task main
+    {{1}} -> flex a
+    each x in a
+        x.add[2]
+    /each
+/task

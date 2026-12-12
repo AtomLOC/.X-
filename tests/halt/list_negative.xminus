@@ -1,0 +1,9 @@
+\\ ! halt: list_negative.xminus:8: item outside the list
+\\ exit 70
+use screen
+task main
+    {1} -> flex xs
+    -1 -> new at
+    xs.add[2]
+    7 -> xs#at
+/task

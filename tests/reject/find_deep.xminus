@@ -1,0 +1,6 @@
+\\ ! would copy a
+task main
+    {} -> flex t ~ table of whole to list of whole
+    t.put[1, {5}]
+    t.find[1] -> new m
+/task

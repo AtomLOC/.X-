@@ -1,0 +1,7 @@
+\\ ! something is still looking inside it
+task g[x ~ list of whole, y ~ list of whole]
+/task
+task main
+    {{1}, {2}} -> flex a
+    g[a#0, a.remove[0]]
+/task

@@ -1,0 +1,62 @@
+\\ Long lists of numbers are sorted by their bytes, short ones by comparing.
+\\ > whole yes -5000 4999
+\\ > real yes -2500.0 2499.5
+\\ > natural yes 0 18446744073709551615
+\\ > small yes -128 127
+\\ > text yes
+use screen
+
+task main
+    {} -> flex a ~ list of whole
+    {} -> flex b ~ list of real
+    each i in 0 upto 10000
+        (i * 7919) mod 10000 - 5000 -> new mixed
+        a.add[mixed]
+        real[mixed] * 0.5 -> new half
+        b.add[half]
+    /each
+    a.sort[]
+    b.sort[]
+    yes -> flex good
+    each i in 1 upto a.size
+        a#(i - 1) < a#i and b#(i - 1) < b#i and good -> good
+    /each
+    screen.say["whole {good} {a#0} {a#9999}"]
+    screen.say["real {good} {b#0} {b#9999}"]
+
+    18446744073709551615 -> new top ~ natural
+    {} -> flex c ~ list of natural
+    each i in 0 upto 200
+        c.add[top]
+        c.add[natural[i]]
+    /each
+    c.sort[]
+    yes -> flex rising
+    each i in 1 upto c.size
+        c#(i - 1) <= c#i and rising -> rising
+    /each
+    screen.say["natural {rising} {c#0} {c#399}"]
+
+    {} -> flex d ~ list of whole8
+    each i in 0 upto 256
+        d.add[whole8[(i * 101) mod 256 - 128]]
+    /each
+    d.sort[]
+    yes -> flex ordered
+    each i in 1 upto d.size
+        d#(i - 1) < d#i and ordered -> ordered
+    /each
+    screen.say["small {ordered} {d#0} {d#255}"]
+
+    {} -> flex e ~ list of text
+    each i in 0 upto 300
+        (i * 7) mod 300 + 1000 -> new n
+        e.add["w{n}"]
+    /each
+    e.sort[]
+    yes -> flex words
+    each i in 1 upto e.size
+        e#(i - 1) < e#i and words -> words
+    /each
+    screen.say["text {words}"]
+/task

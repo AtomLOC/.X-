@@ -1,0 +1,4 @@
+\\ ! but `whole` is needed
+task main
+    {1, "a"} -> new a
+/task

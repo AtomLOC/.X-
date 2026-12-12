@@ -1,4 +1,4 @@
 \\ ! not supported by this compiler yet
 task main
-    {1, 2} -> new a
+    0 -> new a ~ lane of whole
 /task

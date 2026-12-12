@@ -1,0 +1,4 @@
+\\ ! a table key is a number or a text
+task main
+    {} -> new t ~ table of real to whole
+/task
