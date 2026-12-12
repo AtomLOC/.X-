@@ -400,6 +400,33 @@ const Pass = struct {
         }
     }
 
+    /// An infinity or a result that is no number stays one through `+`, `-` and
+    /// `*`. So when such a result only goes into another of those steps in the
+    /// same sum, checking that later step is enough.
+    fn finiteChecks(self: *Pass) void {
+        self.count();
+        const code = self.code;
+        for (code, 0..) |*in, i| {
+            if (!carries(in.*) or !self.passingThrough(@intCast(in.dst))) continue;
+            const t: u32 = @intCast(in.dst);
+            for (code[i + 1 ..]) |next| {
+                const u = uses(next);
+                if (std.mem.findScalar(u32, u.slice(), t) != null) {
+                    if (carries(next) and next.line == in.line) in.imm = 1;
+                    break;
+                }
+                // Nothing that could be seen from outside may come between.
+                if (next.op != .const_ and next.op != .copy and !carries(next)) break;
+            }
+        }
+    }
+
+    fn carries(in: ir.Inst) bool {
+        if (in.op != .real) return false;
+        const how: ir.RealOp = @fromBackingInt(@intCast(in.sub));
+        return how == .add or how == .sub or how == .mul;
+    }
+
     /// Drop results nothing reads. Instructions that can halt are always kept.
     fn dead(self: *Pass) void {
         self.count();
@@ -611,6 +638,7 @@ pub fn run(arena: std.mem.Allocator, input: []ir.Inst, nslots: u32, nparams: u32
         pass.compact();
         if (!pass.changed) break;
     }
+    pass.finiteChecks();
 
     const live = try analyse(arena, pass.code, nslots, nlabels, taken) orelse return plain(arena, input, nslots);
     const regs = try arena.alloc(i8, nslots);

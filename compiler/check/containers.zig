@@ -416,7 +416,7 @@ fn findHelper(self: *Checker, t: *Type) Error!u32 {
     const b = try home(self, key, t.key.?, mask);
     const one = try con(self, 1);
     try self.label(top);
-    const e = try loadAt(self, try at(self, index, b, 1), 0);
+    const e = try readBucket(self, try bucketAt(self, index, b));
     try self.jumpIfZero(e, end);
     const pointer = try at(self, items, try sub(self, e, one), words);
     const found = try loadAt(self, pointer, 0);
@@ -431,19 +431,36 @@ fn findHelper(self: *Checker, t: *Type) Error!u32 {
     return known.index;
 }
 
+/// The address of a bucket. A bucket holds an entry number in four bytes.
+fn bucketAt(self: *Checker, index: u32, b: u32) Error!u32 {
+    const s = try self.slots(1);
+    try self.emit(.{ .op = .index, .width = 32, .dst = idx(s), .a = idx(index), .b = idx(b), .imm = 1 });
+    return s;
+}
+
+fn readBucket(self: *Checker, pointer: u32) Error!u32 {
+    const s = try self.slots(1);
+    try self.emit(.{ .op = .load, .width = 32, .dst = idx(s), .a = idx(pointer) });
+    return s;
+}
+
+fn writeBucket(self: *Checker, pointer: u32, number: u32) Error!void {
+    try self.emit(.{ .op = .store, .width = 32, .a = idx(pointer), .b = idx(number) });
+}
+
 /// Note entry number `number` (counting from 1) in the first free bucket.
 fn place_(self: *Checker, index: u32, mask: u32, start: u32, number: u32) Error!void {
     const one = try con(self, 1);
     const top = self.newLabel();
     const free_bucket = self.newLabel();
     try self.label(top);
-    const pointer = try at(self, index, start, 1);
-    const there = try loadAt(self, pointer, 0);
+    const pointer = try bucketAt(self, index, start);
+    const there = try readBucket(self, pointer);
     try self.jumpIfZero(there, free_bucket);
     try set(self, start, try bitOp(self, .and_, try add(self, start, one), mask));
     try self.jump(top);
     try self.label(free_bucket);
-    try storeAt(self, pointer, 0, number);
+    try writeBucket(self, pointer, number);
 }
 
 /// put(address of the table word, key) gives the address of the value for that
@@ -471,7 +488,7 @@ fn putHelper(self: *Checker, t: *Type) Error!u32 {
     const made = self.newLabel();
     try jumpIf(self, table, made);
     const fresh = try newBlock(self, try con(self, 3));
-    try storeAt(self, fresh, 1, try newBlock(self, try con(self, 8)));
+    try storeAt(self, fresh, 1, try newBlock(self, try con(self, 4)));
     try storeAt(self, fresh, 2, try con(self, 7));
     try storeAt(self, address, 0, fresh);
     try set(self, table, fresh);
@@ -493,10 +510,9 @@ fn putHelper(self: *Checker, t: *Type) Error!u32 {
     const size = try add(self, mask, one);
     try unless(self, .gt, try add(self, len, len), size, roomy);
     const twice = try add(self, size, size);
-    const bigger = try newBlock(self, twice);
-    try set(self, mask, try sub(self, twice, one));
     try free(self, index);
-    try set(self, index, bigger);
+    try set(self, index, try newBlock(self, try bitOp(self, .right, twice, one)));
+    try set(self, mask, try sub(self, twice, one));
     try storeAt(self, table, 1, index);
     try storeAt(self, table, 2, mask);
     const again = self.newLabel();
@@ -545,7 +561,7 @@ fn takeHelper(self: *Checker, t: *Type) Error!u32 {
     const other = self.newLabel();
     const found = self.newLabel();
     try self.label(look);
-    try set(self, e, try loadAt(self, try at(self, index, b, 1), 0));
+    try set(self, e, try readBucket(self, try bucketAt(self, index, b)));
     try self.jumpIfZero(e, end);
     const there = try loadAt(self, try at(self, items, try sub(self, e, one), words), 0);
     try self.jumpIfZero(try sameKey(self, there, key, t.key.?), other);
@@ -565,19 +581,19 @@ fn takeHelper(self: *Checker, t: *Type) Error!u32 {
     const closed = self.newLabel();
     try self.label(shift);
     try set(self, j, try bitOp(self, .and_, try add(self, j, one), mask));
-    const n = try loadAt(self, try at(self, index, j, 1), 0);
+    const n = try readBucket(self, try bucketAt(self, index, j));
     try self.jumpIfZero(n, closed);
     const k = try loadAt(self, try at(self, items, try sub(self, n, one), words), 0);
     const start = try home(self, k, t.key.?, mask);
     const from_home = try bitOp(self, .and_, try sub(self, j, start), mask);
     const from_gap = try bitOp(self, .and_, try sub(self, j, b), mask);
     try unless(self, .ge, from_home, from_gap, stays);
-    try storeAt(self, try at(self, index, b, 1), 0, n);
+    try writeBucket(self, try bucketAt(self, index, b), n);
     try set(self, b, j);
     try self.label(stays);
     try self.jump(shift);
     try self.label(closed);
-    try storeAt(self, try at(self, index, b, 1), 0, zero);
+    try writeBucket(self, try bucketAt(self, index, b), zero);
 
     // Move the last entry into the hole and tell its bucket.
     const len = try sub(self, try loadAt(self, entries, 0), one);
@@ -590,12 +606,12 @@ fn takeHelper(self: *Checker, t: *Type) Error!u32 {
     const seek = self.newLabel();
     const hit = self.newLabel();
     try self.label(seek);
-    const bucket = try at(self, index, moved_home, 1);
-    try self.jumpIfZero(try test_(self, .ne, false, try loadAt(self, bucket, 0), old_number), hit);
+    const bucket = try bucketAt(self, index, moved_home);
+    try self.jumpIfZero(try test_(self, .ne, false, try readBucket(self, bucket), old_number), hit);
     try set(self, moved_home, try bitOp(self, .and_, try add(self, moved_home, one), mask));
     try self.jump(seek);
     try self.label(hit);
-    try storeAt(self, bucket, 0, try add(self, gone, one));
+    try writeBucket(self, bucket, try add(self, gone, one));
     try self.label(done);
     for (0..words) |w| try storeAt(self, last, @intCast(w), zero);
     try storeAt(self, entries, 0, len);
@@ -622,8 +638,9 @@ fn tableCopyHelper(self: *Checker, t: *Type) Error!u32 {
     const one = try con(self, 1);
     const size = try add(self, mask, one);
     // A table emptied by removals has no entries block to copy.
-    const index = try newBlock(self, size);
-    try moveUp(self, index, try loadAt(self, table, 1), size);
+    const words = try bitOp(self, .right, size, one);
+    const index = try newBlock(self, words);
+    try moveUp(self, index, try loadAt(self, table, 1), words);
     try storeAt(self, made, 1, index);
     try storeAt(self, made, 2, mask);
     try give(self, made);
@@ -981,45 +998,89 @@ fn before(self: *Checker, a: u32, b: u32, kind: *Type) Error!u32 {
 /// Lists of numbers at least this long are sorted a byte at a time.
 const radix_from = 128;
 
-/// The byte at `shift` of a number, changed so that bytes order as numbers do.
-fn digit(self: *Checker, value: u32, shift: u32, kind: *Type) Error!u32 {
+/// The number changed so that comparing it without a sign puts numbers in order.
+fn sortKey(self: *Checker, value: u32, kind: *Type) Error!u32 {
     const top_bit = try con(self, std.math.minInt(i64));
-    var key = value;
     if (kind.tag == .real) {
         // A negative real has every bit turned over, any other only its sign.
-        // The shift brings down zeros, so this is 1 or 0.
+        // The shift brings down zeros, so `sign` is 1 or 0.
         const sign = try bitOp(self, .right, value, try con(self, 63));
         const all = try sub(self, try con(self, 0), sign);
-        key = try bitOp(self, .xor, value, try bitOp(self, .or_, all, top_bit));
-    } else if (kind.signed) {
-        key = try bitOp(self, .xor, value, top_bit);
+        return bitOp(self, .xor, value, try bitOp(self, .or_, all, top_bit));
     }
+    if (kind.signed) return bitOp(self, .xor, value, top_bit);
+    return value;
+}
+
+/// The byte of the sort key at `shift`.
+fn digit(self: *Checker, value: u32, shift: u32, kind: *Type) Error!u32 {
+    const key = try sortKey(self, value, kind);
     return bitOp(self, .and_, try bitOp(self, .right, key, shift), try con(self, 255));
 }
 
-/// Radix sort of `size` numbers at `items`: eight passes, one for each byte,
-/// leaving out any pass in which all the numbers have the same byte.
-fn radix(self: *Checker, items: u32, size: u32, kind: *Type) Error!void {
+/// Stretches shorter than this are put in order one number at a time.
+const insert_below = 128;
+
+fn insertionSort(self: *Checker, items: u32, size: u32, kind: *Type) Error!void {
+    const zero = try con(self, 0);
+    const one = try con(self, 1);
+    const i = try con(self, 1);
+    const top = self.newLabel();
+    const end = self.newLabel();
+    try self.label(top);
+    try unless(self, .lt, i, size, end);
+    const value = try loadAt(self, try at(self, items, i, 1), 0);
+    const j = try self.slots(1);
+    try set(self, j, i);
+    const back = self.newLabel();
+    const found = self.newLabel();
+    try self.label(back);
+    try unless(self, .gt, j, zero, found);
+    const below = try loadAt(self, try at(self, items, try sub(self, j, one), 1), 0);
+    try self.jumpIfZero(try before(self, value, below, kind), found);
+    try storeAt(self, try at(self, items, j, 1), 0, below);
+    try set(self, j, try sub(self, j, one));
+    try self.jump(back);
+    try self.label(found);
+    try storeAt(self, try at(self, items, j, 1), 0, value);
+    try set(self, i, try add(self, i, one));
+    try self.jump(top);
+    try self.label(end);
+}
+
+/// byte sort(items, size, shift): gathers the numbers by the byte at `shift`,
+/// swapping them into place where they are, then does the same inside each
+/// gathering with the next byte down.
+fn byteSortHelper(self: *Checker, kind: *Type) Error!u32 {
+    const known = try helperIndex(self, try named(self, "byte sort", kind));
+    if (!known.missing) return known.index;
+    var h: Helper = .{ .previous = undefined, .index = known.index, .key = "" };
+    try open(self, &h, 3);
+    const items: u32 = 1;
+    const size: u32 = 2;
+    const shift: u32 = 3;
+    const end = self.newLabel();
+    const many_of_them = self.newLabel();
+    try unless(self, .lt, size, try con(self, insert_below), many_of_them);
+    try insertionSort(self, items, size, kind);
+    try self.jump(end);
+    try self.label(many_of_them);
+
     const zero = try con(self, 0);
     const one = try con(self, 1);
     const many = try con(self, 256);
-    const spare = try newBlock(self, size);
-    const counts = try newBlock(self, many);
-    const from = try self.slots(1);
-    const to = try self.slots(1);
-    try set(self, from, items);
-    try set(self, to, spare);
-    const shift = try con(self, 0);
+    // Where each gathering has got to, and where it stops.
+    const room = try self.slots(512);
+    const heads = try self.slots(1);
+    try self.emit(.{ .op = .addr, .dst = idx(heads), .a = idx(room), .imm2 = 512 });
+    const tails = try offset(self, heads, 256);
     const i = try con(self, 0);
 
-    const pass = self.newLabel();
-    try self.label(pass);
     const clear = self.newLabel();
     const cleared = self.newLabel();
-    try set(self, i, zero);
     try self.label(clear);
     try unless(self, .lt, i, many, cleared);
-    try storeAt(self, try at(self, counts, i, 1), 0, zero);
+    try storeAt(self, try at(self, heads, i, 1), 0, zero);
     try set(self, i, try add(self, i, one));
     try self.jump(clear);
     try self.label(cleared);
@@ -1029,66 +1090,117 @@ fn radix(self: *Checker, items: u32, size: u32, kind: *Type) Error!void {
     try set(self, i, zero);
     try self.label(count);
     try unless(self, .lt, i, size, counted);
-    const seen = try loadAt(self, try at(self, from, i, 1), 0);
-    const bucket = try at(self, counts, try digit(self, seen, shift, kind), 1);
-    try storeAt(self, bucket, 0, try add(self, try loadAt(self, bucket, 0), one));
+    const seen = try loadAt(self, try at(self, items, i, 1), 0);
+    const tally = try at(self, heads, try digit(self, seen, shift, kind), 1);
+    try storeAt(self, tally, 0, try add(self, try loadAt(self, tally, 0), one));
     try set(self, i, try add(self, i, one));
     try self.jump(count);
     try self.label(counted);
 
-    const next = self.newLabel();
-    const first = try loadAt(self, from, 0);
-    const shared = try loadAt(self, try at(self, counts, try digit(self, first, shift, kind), 1), 0);
-    try jumpIf(self, try test_(self, .eq, true, shared, size), next);
-
-    // Each count becomes where its numbers start.
     const total = try con(self, 0);
     const sum = self.newLabel();
     const summed = self.newLabel();
     try set(self, i, zero);
     try self.label(sum);
     try unless(self, .lt, i, many, summed);
-    const slot_of = try at(self, counts, i, 1);
-    const held = try loadAt(self, slot_of, 0);
-    try storeAt(self, slot_of, 0, total);
+    const head = try at(self, heads, i, 1);
+    const held = try loadAt(self, head, 0);
+    try storeAt(self, head, 0, total);
     try set(self, total, try add(self, total, held));
+    try storeAt(self, try at(self, tails, i, 1), 0, total);
     try set(self, i, try add(self, i, one));
     try self.jump(sum);
     try self.label(summed);
 
-    const move = self.newLabel();
-    const moved = self.newLabel();
+    // Take the number at the front of a gathering and pass it on to where it
+    // belongs, taking the one found there, until one belongs at the front.
+    const each = self.newLabel();
+    const next = self.newLabel();
+    const again = self.newLabel();
+    const done = self.newLabel();
     try set(self, i, zero);
-    try self.label(move);
-    try unless(self, .lt, i, size, moved);
-    const item = try loadAt(self, try at(self, from, i, 1), 0);
-    const room = try at(self, counts, try digit(self, item, shift, kind), 1);
-    const place = try loadAt(self, room, 0);
-    try storeAt(self, try at(self, to, place, 1), 0, item);
-    try storeAt(self, room, 0, try add(self, place, one));
-    try set(self, i, try add(self, i, one));
-    try self.jump(move);
-    try self.label(moved);
-    const swap = try self.slots(1);
-    try set(self, swap, from);
-    try set(self, from, to);
-    try set(self, to, swap);
-
+    try self.label(each);
+    try unless(self, .lt, i, many, done);
+    try self.label(again);
+    const front = try loadAt(self, try at(self, heads, i, 1), 0);
+    try unless(self, .lt, front, try loadAt(self, try at(self, tails, i, 1), 0), next);
+    const value = try loadAt(self, try at(self, items, front, 1), 0);
+    const pass = self.newLabel();
+    const placed = self.newLabel();
+    try self.label(pass);
+    const d = try digit(self, value, shift, kind);
+    try jumpIf(self, try test_(self, .eq, false, d, i), placed);
+    const other = try at(self, heads, d, 1);
+    const spot = try loadAt(self, other, 0);
+    const pointer = try at(self, items, spot, 1);
+    const found = try loadAt(self, pointer, 0);
+    try storeAt(self, pointer, 0, value);
+    try storeAt(self, other, 0, try add(self, spot, one));
+    try set(self, value, found);
+    try self.jump(pass);
+    try self.label(placed);
+    try storeAt(self, try at(self, items, front, 1), 0, value);
+    try storeAt(self, try at(self, heads, i, 1), 0, try add(self, front, one));
+    try self.jump(again);
     try self.label(next);
-    try set(self, shift, try add(self, shift, try con(self, 8)));
-    try jumpIf(self, try test_(self, .lt, true, shift, try con(self, 64)), pass);
+    try set(self, i, try add(self, i, one));
+    try self.jump(each);
+    try self.label(done);
 
-    // After an odd number of moves the numbers are in the spare block.
-    const in_place = self.newLabel();
-    try jumpIf(self, try test_(self, .eq, true, from, items), in_place);
-    try moveUp(self, items, from, size);
-    try self.label(in_place);
-    try free(self, spare);
-    try free(self, counts);
+    try self.jumpIfZero(shift, end);
+    const down = try sub(self, shift, try con(self, 8));
+    const start = try con(self, 0);
+    const deeper = self.newLabel();
+    const skip = self.newLabel();
+    try set(self, i, zero);
+    try self.label(deeper);
+    try unless(self, .lt, i, many, end);
+    const stop = try loadAt(self, try at(self, tails, i, 1), 0);
+    const length = try sub(self, stop, start);
+    try unless(self, .gt, length, one, skip);
+    _ = try call(self, known.index, &.{ try at(self, items, start, 1), length, down });
+    try self.label(skip);
+    try set(self, start, stop);
+    try set(self, i, try add(self, i, one));
+    try self.jump(deeper);
+    try self.label(end);
+    try close(self, &h);
+    return known.index;
 }
 
-/// sort(block): radix sort for long lists of numbers. Anything else gets
-/// heapsort, which needs no extra memory and never does badly.
+/// Sort `size` numbers at `items` by their bytes, highest first, starting at
+/// the highest byte in which any two of them differ.
+fn byteSort(self: *Checker, items: u32, size: u32, kind: *Type) Error!void {
+    const by_byte = try byteSortHelper(self, kind);
+    const one = try con(self, 1);
+    const first = try sortKey(self, try loadAt(self, items, 0), kind);
+    const differ = try con(self, 0);
+    const i = try con(self, 1);
+    const look = self.newLabel();
+    const looked = self.newLabel();
+    const end = self.newLabel();
+    try self.label(look);
+    try unless(self, .lt, i, size, looked);
+    const key = try sortKey(self, try loadAt(self, try at(self, items, i, 1), 0), kind);
+    try set(self, differ, try bitOp(self, .or_, differ, try bitOp(self, .xor, key, first)));
+    try set(self, i, try add(self, i, one));
+    try self.jump(look);
+    try self.label(looked);
+    try self.jumpIfZero(differ, end);
+    const shift = try con(self, 56);
+    const lower = self.newLabel();
+    const here = self.newLabel();
+    try self.label(lower);
+    try jumpIf(self, try bitOp(self, .right, differ, shift), here);
+    try set(self, shift, try sub(self, shift, try con(self, 8)));
+    try self.jump(lower);
+    try self.label(here);
+    _ = try call(self, by_byte, &.{ items, size, shift });
+    try self.label(end);
+}
+
+/// sort(block): a byte sort for long lists of numbers and heapsort for anything
+/// else. Neither needs a second copy of the list.
 fn sortHelper(self: *Checker, kind: *Type) Error!u32 {
     const known = try helperIndex(self, try named(self, "sort", kind));
     if (!known.missing) return known.index;
@@ -1104,7 +1216,7 @@ fn sortHelper(self: *Checker, kind: *Type) Error!u32 {
     if (kind.tag != .text) {
         const short = self.newLabel();
         try unless(self, .ge, size, try con(self, radix_from), short);
-        try radix(self, items, size, kind);
+        try byteSort(self, items, size, kind);
         try self.jump(end);
         try self.label(short);
     }

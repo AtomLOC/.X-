@@ -270,6 +270,7 @@ pub const Checker = struct {
     pub const scope = stmt_file.scope;
     pub const sequence = stmt_file.sequence;
     pub const condition = stmt_file.condition;
+    pub const jumpUnless = stmt_file.jumpUnless;
     pub const statement = stmt_file.statement;
     pub const openLoop = stmt_file.openLoop;
     pub const checkLoopMoves = stmt_file.checkLoopMoves;

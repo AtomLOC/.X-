@@ -43,7 +43,17 @@ constexpr uint32_t kSavedRspSlot = 32;  // where a halt inside a DLL returns to
 constexpr uint32_t kErrorSlot = 40;     // what it says about it
 constexpr uint32_t kKeptSlot = 48;      // the text a DLL last gave back
 constexpr uint32_t kRandomSlot = 56;
-constexpr uint32_t kDataSize = 64;
+
+// Short texts that were given back are kept for the next one of the same size, so
+// making a text does not have to ask Windows each time. The sizes are those the
+// heap would round to anyway, and each list is capped, so this costs no memory
+// worth counting.
+constexpr int kTextSizes = 3;
+constexpr uint32_t kTextSize[kTextSizes] = {32, 48, 64};  // header and characters
+constexpr uint32_t kTextKept = 256;                       // of each size
+constexpr uint32_t kFreeSlot = 64;                        // the first of each list
+constexpr uint32_t kFreeCountSlot = kFreeSlot + 8 * kTextSizes;
+constexpr uint32_t kDataSize = kFreeCountSlot + 8 * kTextSizes;
 constexpr uint32_t kHostMargin = 64u << 10;  // stack left alone on a host's thread
 
 bool fits32(int64_t v) { return v >= INT32_MIN && v <= INT32_MAX; }
@@ -129,6 +139,17 @@ struct Asm {
         return static_cast<uint32_t>(labels.size() - 1);
     }
     void bind(uint32_t label) { labels[label] = here(); }
+    // Fill with do-nothing instructions up to a 16 byte boundary.
+    void align() {
+        static const uint8_t pads[9][9] = {{0x90}, {0x66, 0x90}, {0x0F, 0x1F, 0x00}, {0x0F, 0x1F, 0x40, 0x00},
+            {0x0F, 0x1F, 0x44, 0x00, 0x00}, {0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00}, {0x0F, 0x1F, 0x80, 0, 0, 0, 0},
+            {0x0F, 0x1F, 0x84, 0x00, 0, 0, 0, 0}, {0x66, 0x0F, 0x1F, 0x84, 0x00, 0, 0, 0, 0}};
+        for (uint32_t gap = (16 - here() % 16) % 16; gap > 0;) {
+            const uint32_t n = gap > 9 ? 9 : gap;
+            code.insert(code.end(), pads[n - 1], pads[n - 1] + n);
+            gap -= n;
+        }
+    }
 
     void rel_to(uint32_t label) {
         jumps.push_back({here(), label});
@@ -160,6 +181,15 @@ struct Asm {
     // op reg, [base + disp32]   with a 64-bit operand
     void mem(uint8_t opcode, int reg, int base, int32_t disp) {
         byte(static_cast<uint8_t>(0x48 | (reg >= 8 ? 4 : 0) | (base >= 8 ? 1 : 0)));
+        byte(opcode);
+        byte(static_cast<uint8_t>(0x80 | ((reg & 7) << 3) | (base & 7)));
+        if ((base & 7) == RSP) byte(0x24);
+        imm32(disp);
+    }
+    // The same with a 32-bit operand; reading one clears the upper half.
+    void mem32(uint8_t opcode, int reg, int base, int32_t disp) {
+        const uint8_t rex = static_cast<uint8_t>(0x40 | (reg >= 8 ? 4 : 0) | (base >= 8 ? 1 : 0));
+        if (rex != 0x40) byte(rex);
         byte(opcode);
         byte(static_cast<uint8_t>(0x80 | ((reg & 7) << 3) | (base & 7)));
         if ((base & 7) == RSP) byte(0x24);
@@ -599,6 +629,7 @@ struct Gen {
         a.rip_store(Fixup::Data, kHeapSlot, RAX);
         a.rip_store(Fixup::Data, kLiveSlot, RAX);
         a.rip_store(Fixup::Data, kKeptSlot, RAX);
+        for (uint32_t slot = kFreeSlot; slot < kDataSize; slot += 8) a.rip_store(Fixup::Data, slot, RAX);
         a.bind(none);
     }
 
@@ -928,10 +959,30 @@ struct Gen {
         a.bytes({0x48, 0xFF, 0x09});  // dec qword [rcx]
         a.jcc(NE, done);
         a.store(RBP, -8, RCX);
+        a.load(R8, RCX, 8);
+        a.with_imm(0, R8, 16);
+        uint32_t to_heap = a.new_label(), gone = a.new_label();
+        for (int k = 0; k < kTextSizes; k++) {
+            uint32_t bigger = a.new_label();
+            a.with_imm(7, R8, kTextSize[k]);
+            a.jcc(A, bigger);
+            a.rip_load(RAX, Fixup::Data, kFreeCountSlot + 8 * k);
+            a.with_imm(7, RAX, kTextKept);
+            a.jcc(AE, to_heap);
+            a.bytes({0x48, 0xFF, 0xC0});  // inc rax
+            a.rip_store(Fixup::Data, kFreeCountSlot + 8 * k, RAX);
+            a.rip_load(RAX, Fixup::Data, kFreeSlot + 8 * k);
+            a.store(RCX, 0, RAX);  // where the count was: the next one kept
+            a.rip_store(Fixup::Data, kFreeSlot + 8 * k, RCX);
+            a.jmp(gone);
+            a.bind(bigger);
+        }
+        a.bind(to_heap);
         a.rip_load(RCX, Fixup::Data, kHeapSlot);
         a.bytes({0x31, 0xD2});  // xor edx, edx
         a.load(R8, RBP, -8);
         a.call_import(kHeapFree);
+        a.bind(gone);
         a.rip_load(RAX, Fixup::Data, kLiveSlot);
         a.bytes({0x48, 0xFF, 0xC8});  // dec rax
         a.rip_store(Fixup::Data, kLiveSlot, RAX);
@@ -954,11 +1005,32 @@ struct Gen {
         runtime_enter(kAlloc);
         a.store(RBP, -8, RCX);
         a.lea(R8, RCX, 16);
+        uint32_t from_heap = a.new_label(), made = a.new_label();
+        for (int k = 0; k < kTextSizes; k++) {
+            uint32_t bigger = a.new_label(), none_kept = a.new_label();
+            a.with_imm(7, R8, kTextSize[k]);
+            a.jcc(A, bigger);
+            a.rip_load(RAX, Fixup::Data, kFreeSlot + 8 * k);
+            a.test_self(RAX);
+            a.jcc(E, none_kept);
+            a.load(RCX, RAX, 0);
+            a.rip_store(Fixup::Data, kFreeSlot + 8 * k, RCX);
+            a.rip_load(RCX, Fixup::Data, kFreeCountSlot + 8 * k);
+            a.bytes({0x48, 0xFF, 0xC9});  // dec rcx
+            a.rip_store(Fixup::Data, kFreeCountSlot + 8 * k, RCX);
+            a.jmp(made);
+            a.bind(none_kept);
+            a.mov_imm(R8, kTextSize[k]);  // room for any text of this size
+            a.jmp(from_heap);
+            a.bind(bigger);
+        }
+        a.bind(from_heap);
         a.rip_load(RCX, Fixup::Data, kHeapSlot);
         a.bytes({0x31, 0xD2});
         a.call_import(kHeapAlloc);
         a.test_self(RAX);
         a.jcc(E, failed);
+        a.bind(made);
         a.mov_imm(RCX, 1);
         a.store(RAX, 0, RCX);
         a.load(RCX, RBP, -8);
@@ -1475,14 +1547,20 @@ struct Gen {
             case X_LOAD: {
                 int base = in_register(in.a, RCX);
                 int w = work(in.dst);
-                a.load(w, base, static_cast<int32_t>(8 * in.imm));
+                if (in.width == 32) a.mem32(0x8B, w, base, static_cast<int32_t>(8 * in.imm));
+                else a.load(w, base, static_cast<int32_t>(8 * in.imm));
                 put(in.dst, w);
                 break;
             }
             case X_STORE: {
                 int base = in_register(in.a, RCX);
                 int32_t at = static_cast<int32_t>(8 * in.imm);
-                if (in.b < 0 && fits32(in.imm2)) {
+                if (in.width == 32 && in.b < 0) {
+                    a.mem32(0xC7, 0, base, at);
+                    a.imm32(in.imm2);
+                } else if (in.width == 32) {
+                    a.mem32(0x89, in_register(in.b, RAX), base, at);
+                } else if (in.b < 0 && fits32(in.imm2)) {
                     a.store_imm(base, at, in.imm2);
                 } else if (in.b < 0) {
                     a.mov_imm(RAX, in.imm2);
@@ -1591,7 +1669,12 @@ struct Gen {
                 int base = in_register(in.a, RCX);
                 get_b(RAX, in);
                 if (in.imm != 1) a.imul_imm(RAX, RAX, in.imm);
-                a.scaled_address(RAX, base, RAX);  // rax = base + rax * 8
+                if (in.width == 32) {  // items of four bytes
+                    a.shift(4, RAX, 2);
+                    a.rr(0x03, RAX, base);
+                } else {
+                    a.scaled_address(RAX, base, RAX);  // rax = base + rax * 8
+                }
                 put(in.dst, RAX);
                 break;
             }
@@ -1739,6 +1822,17 @@ struct Gen {
         for (uint32_t& l : local) l = a.new_label();
         stubs.clear();
 
+        // Where loops begin, so that each can start on a fresh 16 bytes and run
+        // at the same speed wherever the code before it ends.
+        std::vector<bool> seen(f.nlabels), loops(f.nlabels);
+        for (uint32_t i = 0; i < f.ncode; i++) {
+            const XInst& in = f.code[i];
+            if (in.op == X_LABEL) seen[static_cast<size_t>(in.imm)] = true;
+            if ((in.op == X_JMP || in.op == X_JZ || in.op == X_JNZ || in.op == X_JCMP) && seen[static_cast<size_t>(in.imm)])
+                loops[static_cast<size_t>(in.imm)] = true;
+        }
+
+        a.align();
         a.bind(func_label + index);
         a.push_frame();
         // Stop before running off the stack, with a message instead of a crash.
@@ -1786,7 +1880,9 @@ struct Gen {
         }
 
         for (uint32_t i = 0; i < f.ncode; i++) {
-            if (!instruction(f.code[i], local)) return false;
+            const XInst& in = f.code[i];
+            if (in.op == X_LABEL && loops[static_cast<size_t>(in.imm)]) a.align();
+            if (!instruction(in, local)) return false;
         }
 
         for (const Stub& s : stubs) {
