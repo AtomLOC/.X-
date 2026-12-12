@@ -587,7 +587,7 @@ same way and built with 1.99.1, `opt-level=3` and overflow checks on.
 
 | Program | Work | X- | Rust | X- memory | Rust memory |
 |---|---|---|---|---|---|
-| `fib` | recursive calls | 55 ms | 37 ms | 3.1 MB | 4.1 MB |
+| `fib` | recursive calls | 50 ms | 38 ms | 3.1 MB | 4.1 MB |
 | `loop` | 400 million checked additions | 256 ms | 248 ms | 3.1 MB | 4.1 MB |
 | `collatz` | branches and halving | 618 ms | 532 ms | 3.1 MB | 4.1 MB |
 | `records` | 30 million calls changing a record | 98 ms | 90 ms | 3.1 MB | 4.1 MB |
@@ -603,11 +603,12 @@ program takes on the test machine, so the smaller programs are as small as they 
 How it gets there: short texts that are given back are kept and reused; a list of numbers
 is sorted where it is, a byte at a time; a table's index takes four bytes a bucket; loops
 start on 16-byte boundaries; and a sum of decimals is checked for an infinite result once,
-at the step where any earlier one would still show.
+at the step where any earlier one would still show. Short tasks are copied into the places
+that call them, a task that calls itself two levels deep, and only the variables that are
+not in registers take room on the stack. `--no-optimize` does none of this.
 
 These programs cannot show how X- does on large arrays, where Rust can process several
-items per instruction. Tasks are not yet inlined into their callers, and a task with more
-than 8192 values is left unoptimised.
+items per instruction. A task with more than 8192 values is left unoptimised.
 
 ## 17. Still to decide
 

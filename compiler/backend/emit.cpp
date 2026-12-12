@@ -1810,9 +1810,9 @@ struct Gen {
                 }
             }
         }
-        decimals_at = out_bytes + static_cast<int32_t>(8 * f.nslots);
+        decimals_at = out_bytes + static_cast<int32_t>(8 * f.nframe);
 
-        uint64_t size = (uint64_t(args) + f.nslots + saved_decimals.size()) * 8;
+        uint64_t size = (uint64_t(args) + f.nframe + saved_decimals.size()) * 8;
         size = (size + 15) & ~uint64_t(15);
         if (saved.size() % 2) size += 8;  // keep the stack 16-byte aligned
         if (size > kStackReserve / 2) return false;
@@ -1857,7 +1857,7 @@ struct Gen {
         for (size_t i = 0; i < saved_decimals.size(); i++)
             a.sse_slot(0xF2, 0x11, saved_decimals[i], decimals_at + static_cast<int32_t>(8 * i));
         // Slots read before they are written start at zero.
-        if (f.nzero > 16 && f.nzero == f.nslots) {
+        if (f.nzero > 16 && f.nzero == f.nslots && f.nframe == f.nslots) {
             a.push(RDI);  // it may belong to the caller
             a.lea(RDI, RSP, out_bytes + 8);
             a.mov_imm(RCX, f.nslots);

@@ -51,6 +51,7 @@ struct XFunc {
     const int8_t* regs;
     const uint32_t* zero;
     uint32_t nzero;
+    uint32_t nframe;  // how many slots, the first ones, need room on the stack
 };
 
 struct XStr {

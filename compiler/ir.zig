@@ -96,6 +96,8 @@ pub const Func = extern struct {
     regs: [*]const i8,
     zero: [*]const u32,
     nzero: u32,
+    /// How many slots, the first ones, need room on the stack.
+    nframe: u32,
 };
 
 pub const Str = extern struct { ptr: [*]const u8, len: u32 };

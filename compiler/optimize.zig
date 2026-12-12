@@ -32,6 +32,8 @@ pub const Result = struct {
     regs: []i8,
     /// Slots that are read before anything writes them, so must start at zero.
     zero: []u32,
+    /// How many slots, the first ones, need room on the stack.
+    nframe: u32,
 };
 
 /// The unoptimised form: everything stays in memory and starts at zero.
@@ -40,7 +42,7 @@ pub fn plain(arena: std.mem.Allocator, code: []ir.Inst, nslots: u32) !Result {
     @memset(regs, in_memory);
     const zero = try arena.alloc(u32, nslots);
     for (zero, 0..) |*z, i| z.* = @intCast(i);
-    return .{ .code = code, .regs = regs, .zero = zero };
+    return .{ .code = code, .regs = regs, .zero = zero, .nframe = nslots };
 }
 
 const Operands = struct {
@@ -72,7 +74,50 @@ fn uses(in: ir.Inst) Operands {
     return out;
 }
 
-fn def(in: ir.Inst) ?u32 {
+/// Whether `a` and `b` of an instruction name slots. A negative one never does.
+pub fn slotIn(op: ir.Op) struct { a: bool, b: bool } {
+    return switch (op) {
+        .copy, .load, .addi, .neg, .not_, .range, .jz, .jnz, .say, .say_err, .itos, .retain, .release, .arg, .write, .wait, .extend, .cstring, .from_c, .addr => .{ .a = true, .b = false },
+        .store, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp, .concat, .teq, .jcmp, .index, .real, .fcmp, .bits => .{ .a = true, .b = true },
+        .const_, .label, .jmp, .text, .call, .ret, .halt, .exit, .leak_check, .clear, .home, .key, .millis, .ffi, .lib => .{ .a = false, .b = false },
+    };
+}
+
+/// Renumber the slots so those held on the stack come first, after the
+/// parameters. A slot in a register, or no longer used, then takes no room
+/// there, which keeps frames small and lets tasks call deeper.
+fn pack(arena: std.mem.Allocator, code: []ir.Inst, regs: []i8, zero: []u32, nparams: u32) !u32 {
+    const to = try arena.alloc(u32, regs.len);
+    var next: u32 = nparams;
+    for (0..nparams) |i| to[i] = @intCast(i);
+    // Blocks with their address taken are held, and keep their order.
+    for (nparams..regs.len) |i| {
+        if (regs[i] != in_memory) continue;
+        to[i] = next;
+        next += 1;
+    }
+    const held = next;
+    for (nparams..regs.len) |i| {
+        if (regs[i] == in_memory) continue;
+        to[i] = next;
+        next += 1;
+    }
+    const old = try arena.dupe(i8, regs);
+    for (old, to) |r, n| regs[n] = r;
+    for (zero) |*z| z.* = to[z.*];
+    for (code) |*in| {
+        const which = slotIn(in.op);
+        if (in.op == .addr) {
+            in.a = @intCast(to[@intCast(in.a + in.imm)]);
+            in.imm = 0;
+        } else if (which.a and in.a >= 0) in.a = @intCast(to[@intCast(in.a)]);
+        if (which.b and in.b >= 0) in.b = @intCast(to[@intCast(in.b)]);
+        if (def(in.*)) |d| in.dst = @intCast(to[d]);
+    }
+    return held;
+}
+
+pub fn def(in: ir.Inst) ?u32 {
     return switch (in.op) {
         .const_, .copy, .addr, .load, .addi, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .neg, .not_, .cmp, .text, .concat, .itos, .teq, .call, .index, .key, .millis, .extend, .cstring, .from_c, .ffi, .real, .fcmp, .bits, .lib => @intCast(in.dst),
         else => null,
@@ -604,15 +649,39 @@ fn allocate(arena: std.mem.Allocator, code: []const ir.Inst, live: Liveness, npa
     }
 }
 
-pub fn run(arena: std.mem.Allocator, input: []ir.Inst, nslots: u32, nparams: u32, nlabels: u32) !Result {
+/// The slots of a task that must hold zero when it starts: those read before
+/// they are written and those whose address is taken. Null if the task is too
+/// big to tell.
+pub fn startsAtZero(arena: std.mem.Allocator, code: []const ir.Inst, nslots: u32, nparams: u32, nlabels: u32) !?[]const u32 {
+    const taken = try takenSlots(arena, code, nslots);
+    const live = try analyse(arena, code, nslots, nlabels, taken) orelse return null;
+    return try zeroes(arena, live, taken, nslots, nparams);
+}
+
+fn takenSlots(arena: std.mem.Allocator, code: []const ir.Inst, nslots: u32) ![]bool {
     const taken = try arena.alloc(bool, nslots);
     @memset(taken, false);
-    for (input) |in| {
+    for (code) |in| {
         if (in.op != .addr) continue;
         const first: usize = @intCast(in.a + in.imm);
         const words: usize = @intCast(in.imm2);
         @memset(taken[first..][0..words], true);
     }
+    return taken;
+}
+
+fn zeroes(arena: std.mem.Allocator, live: Liveness, taken: []const bool, nslots: u32, nparams: u32) ![]u32 {
+    var zero: std.ArrayList(u32) = .empty;
+    var s: u32 = nparams;
+    while (s < nslots) : (s += 1) {
+        const at_entry = live.index[s] != Liveness.none and live.blocks.len != 0 and has(live.live_in[0], live.index[s]);
+        if (taken[s] or at_entry) try zero.append(arena, s);
+    }
+    return zero.items;
+}
+
+pub fn run(arena: std.mem.Allocator, input: []ir.Inst, nslots: u32, nparams: u32, nlabels: u32) !Result {
+    const taken = try takenSlots(arena, input, nslots);
 
     var pass: Pass = .{
         .code = try arena.dupe(ir.Inst, input),
@@ -645,11 +714,7 @@ pub fn run(arena: std.mem.Allocator, input: []ir.Inst, nslots: u32, nparams: u32
     for (regs, taken) |*r, is_taken| r.* = if (is_taken) in_memory else unused;
     try allocate(arena, pass.code, live, nparams, regs);
 
-    var zero: std.ArrayList(u32) = .empty;
-    var s: u32 = nparams;
-    while (s < nslots) : (s += 1) {
-        const at_entry = live.index[s] != Liveness.none and live.blocks.len != 0 and has(live.live_in[0], live.index[s]);
-        if (taken[s] or at_entry) try zero.append(arena, s);
-    }
-    return .{ .code = pass.code, .regs = regs, .zero = zero.items };
+    const zero = try zeroes(arena, live, taken, nslots, nparams);
+    const nframe = try pack(arena, pass.code, regs, zero, nparams);
+    return .{ .code = pass.code, .regs = regs, .zero = zero, .nframe = nframe };
 }
