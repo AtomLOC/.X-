@@ -1,0 +1,13 @@
+\\ ! halt: real_hidden_overflow.xminus:10: number overflow
+\\ exit 70
+use screen
+
+task main
+    real[1000000000000000000] -> flex big
+    big * big * big * big * big * big * big * big -> big
+    big * big -> big
+    2.0 -> new small
+    big * big - big * big + small -> new y
+    screen.say["{y}"]
+    screen.say["end"]
+/task

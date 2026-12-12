@@ -581,37 +581,33 @@ removed, a comparison and its branch become one step, the busiest values are kep
 registers, and division by a fixed number is done with multiplication. It never removes a
 safety check. `--no-optimize` turns it off.
 
-**Speed**, total run time of the programs in `bench/`, best of five or more runs on one
-machine. The Rust versions were written the same way and built with 1.99.1,
-`opt-level=3` and overflow checks on. Starting any program costs about 60 ms of each
-figure.
+**Speed and memory.** The programs in `bench/`, timed on 12 December 2026 on one machine:
+total run time, best of seven, and peak working set. The Rust versions were written the
+same way and built with 1.99.1, `opt-level=3` and overflow checks on.
 
-| Program | Work | X- without optimiser | X- | Rust |
-|---|---|---|---|---|
-| `fib` | recursive calls | 357 ms | 124 ms | 101 ms |
-| `loop` | 400 million checked additions | 993 ms | 329 ms | 308 ms |
-| `collatz` | branches and halving | 3058 ms | 686 ms | 590 ms |
-| `records` | 30 million calls changing a record | 777 ms | 155 ms | 141 ms |
-| `texts` | a million short-lived texts | 138 ms | 140 ms | 136 ms |
-
-The first two "without" figures come from the compiler before the optimiser existed.
-Decimals were timed later, on 12 December 2026, best of seven: `reals` (about 26 million
-steps of decimal arithmetic in a loop) took 89 ms in X- and 56 ms in Rust. The optimiser
-keeps decimals in the decimal registers, and every result is still checked to be finite.
-
-Lists and tables were timed the same day, best of seven, on programs added for them:
-
-| Program | Work | X- | Rust |
-|---|---|---|---|
-| `lists` | a million items grown, read 40 million times, then sorted | 88 ms | 80 ms |
-| `tables` | 500,000 keys added, then 5 million lookups and reads | 119 ms | 206 ms |
+| Program | Work | X- | Rust | X- memory | Rust memory |
+|---|---|---|---|---|---|
+| `fib` | recursive calls | 55 ms | 37 ms | 3.1 MB | 4.1 MB |
+| `loop` | 400 million checked additions | 256 ms | 248 ms | 3.1 MB | 4.1 MB |
+| `collatz` | branches and halving | 618 ms | 532 ms | 3.1 MB | 4.1 MB |
+| `records` | 30 million calls changing a record | 98 ms | 90 ms | 3.1 MB | 4.1 MB |
+| `texts` | a million short-lived texts | 37 ms | 77 ms | 3.1 MB | 4.1 MB |
+| `reals` | 26 million steps of decimal arithmetic | 76 ms | 59 ms | 3.1 MB | 4.1 MB |
+| `lists` | a million items grown, read 40 million times, sorted | 83 ms | 74 ms | 12.1 MB | 12.7 MB |
+| `tables` | 500,000 keys added, 5 million lookups and reads | 51 ms | 182 ms | 14.7 MB | 30.3 MB |
 
 The `tables` figures are not a like-for-like win: Rust's standard table uses a seeded hash
-that resists chosen keys, and X-'s simpler one does not.
+that resists chosen keys, and X-'s simpler one does not. About 3.1 MB is what an empty
+program takes on the test machine, so the smaller programs are as small as they can be.
+
+How it gets there: short texts that are given back are kept and reused; a list of numbers
+is sorted where it is, a byte at a time; a table's index takes four bytes a bucket; loops
+start on 16-byte boundaries; and a sum of decimals is checked for an infinite result once,
+at the step where any earlier one would still show.
 
 These programs cannot show how X- does on large arrays, where Rust can process several
-items per instruction. Tasks are not yet inlined into their
-callers, and a task with more than 8192 values is left unoptimised.
+items per instruction. Tasks are not yet inlined into their callers, and a task with more
+than 8192 values is left unoptimised.
 
 ## 17. Still to decide
 

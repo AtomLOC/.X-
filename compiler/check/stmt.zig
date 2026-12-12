@@ -144,6 +144,25 @@ pub fn condition(self: *Checker, e: *const ast.Expr) Error!u32 {
     return flag;
 }
 
+/// Go to `target` unless `e` holds. The halves of `and` and `or` jump there
+/// themselves, so no yes or no is stored only to be looked at again.
+pub fn jumpUnless(self: *Checker, e: *const ast.Expr, target: i64) Error!void {
+    if (e.data == .binary and e.data.binary.op == .and_) {
+        try self.jumpUnless(e.data.binary.left, target);
+        return self.jumpUnless(e.data.binary.right, target);
+    }
+    if (e.data == .binary and e.data.binary.op == .or_) {
+        const other = self.newLabel();
+        const holds = self.newLabel();
+        try self.jumpUnless(e.data.binary.left, other);
+        try self.jump(holds);
+        try self.label(other);
+        try self.jumpUnless(e.data.binary.right, target);
+        return self.label(holds);
+    }
+    try self.jumpIfZero(try self.condition(e), target);
+}
+
 pub fn statement(self: *Checker, s: ast.Stmt) Error!bool {
     const line = s.line;
     switch (s.data) {
@@ -166,8 +185,7 @@ pub fn statement(self: *Checker, s: ast.Stmt) Error!bool {
             var all_left = true;
             for (w.arms) |arm| {
                 const next = self.newLabel();
-                const flag = try self.condition(arm.condition);
-                try self.jumpIfZero(flag, next);
+                try self.jumpUnless(arm.condition, next);
                 const before = try self.snapshot(n);
                 const left = try self.scope(arm.body);
                 if (!left) {
@@ -194,8 +212,7 @@ pub fn statement(self: *Checker, s: ast.Stmt) Error!bool {
             const end = self.newLabel();
             try self.label(top);
             const before_condition = try self.snapshot(self.f.locals.items.len);
-            const flag = try self.condition(d.condition);
-            try self.jumpIfZero(flag, end);
+            try self.jumpUnless(d.condition, end);
             var loop = try self.openLoop(end, top);
             // The condition runs every round, so a move there repeats too.
             loop.entry = before_condition;

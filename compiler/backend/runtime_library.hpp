@@ -1134,11 +1134,14 @@
             a.sse(0xF2, 0x5A, w, w);
             a.sse(0xF3, 0x5A, w, w);
         }
-        a.sse(0x66, 0x7E, w, RAX, true);  // movq rax, w
-        a.rr(0x03, RAX, RAX);
-        a.mov_imm(RCX, static_cast<int64_t>(0xFFE0000000000000ull));
-        a.rr(0x3B, RAX, RCX);
-        a.jcc(AE, stub(in.line, "number overflow"));
+        // `imm` says a later step of the same sum checks for this one.
+        if (!in.imm) {
+            a.sse(0x66, 0x7E, w, RAX, true);  // movq rax, w
+            a.rr(0x03, RAX, RAX);              // drop the sign
+            a.shift(5, RAX, 53);               // leaving the exponent
+            a.with_imm(7, RAX, 0x7FF);         // all ones means not finite
+            a.jcc(E, stub(in.line, "number overflow"));
+        }
         store_decimal(in.dst, w);
     }
 

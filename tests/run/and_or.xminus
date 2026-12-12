@@ -1,0 +1,54 @@
+\\ `and` and `or` in conditions, in every mixture, and the right side only when needed.
+\\ > 0 0 : none
+\\ > 0 1 : b either mixed
+\\ > 1 0 : a either
+\\ > 1 1 : a b both either mixed
+\\ > asked 1 then 0
+\\ > loop 5
+use screen
+
+task ask[change count ~ whole] gives truth
+    count + 1 -> count
+    give yes
+/task
+
+task main
+    each i in 0 upto 2
+        each j in 0 upto 2
+            i is 1 -> new a
+            j is 1 -> new b
+            screen.write["{i} {j} :"]
+            when a
+                screen.write[" a"]
+            /when
+            when b
+                screen.write[" b"]
+            /when
+            when a and b
+                screen.write[" both"]
+            /when
+            when a or b
+                screen.write[" either"]
+            /when
+            when (a and b) or (b and not a) or (a and b and a)
+                screen.write[" mixed"]
+            /when
+            when not a and not b
+                screen.write[" none"]
+            /when
+            screen.say[""]
+        /each
+    /each
+
+    0 -> flex first
+    0 -> flex second
+    when ask[change first] or ask[change second]
+        screen.say["asked {first} then {second}"]
+    /when
+
+    0 -> flex n
+    during n < 100 and (n < 5 or n < 3)
+        n + 1 -> n
+    /during
+    screen.say["loop {n}"]
+/task

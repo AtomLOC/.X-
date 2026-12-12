@@ -1,0 +1,42 @@
+\\ Short texts are reused after they are given back. Sizes on both sides of
+\\ each limit, held and dropped in turns, must never share room.
+\\ > kept 1200 yes
+\\ > again 1200 yes
+use screen
+
+task made[n ~ whole] gives text
+    "" -> flex t
+    each i in 0 upto n
+        i mod 10 -> new d
+        "{t}{d}" -> t
+    /each
+    give t
+/task
+
+task round[] gives truth
+    {} -> flex kept ~ list of text
+    yes -> flex good
+    each pass in 0 upto 20
+        each n in 0 upto 60
+            made[n] -> new t
+            made[n] -> new again
+            t is again and t.size is n and good -> good
+            kept.add[copy t]
+        /each
+    /each
+    each i in 0 upto kept.size
+        made[i mod 60] -> new want
+        kept#i is want and good -> good
+    /each
+    screen.write["{kept.size} "]
+    give good
+/task
+
+task main
+    screen.write["kept "]
+    round[] -> new first
+    screen.say["{first}"]
+    screen.write["again "]
+    round[] -> new second
+    screen.say["{second}"]
+/task
