@@ -10,10 +10,24 @@ enum XOp : uint8_t {
     X_TEXT, X_SAY, X_SAY_ERR, X_CONCAT, X_ITOS, X_TEQ, X_RETAIN, X_RELEASE,
     X_ARG, X_CALL, X_RET, X_HALT, X_EXIT, X_LEAK_CHECK, X_JCMP,
     X_INDEX, X_WRITE, X_CLEAR, X_HOME, X_KEY, X_MILLIS, X_WAIT,
-    X_EXTEND, X_CSTRING, X_FROM_C, X_FFI,
+    X_EXTEND, X_CSTRING, X_FROM_C, X_FFI, X_REAL, X_FCMP, X_BITS, X_LIB,
 };
 
 enum XCond : uint8_t { X_EQ, X_NE, X_LT, X_LE, X_GT, X_GE };
+
+enum XRealOp : uint8_t {
+    R_ADD, R_SUB, R_MUL, R_DIV, R_NEG, R_FROM_WHOLE, R_FROM_NATURAL, R_TO_WHOLE, R_TO_NATURAL,
+    R_SINGLE, R_TO_BITS32, R_FROM_BITS32, R_CHECK, R_SQRT,
+};
+
+enum XBitOp : uint8_t { B_AND, B_OR, B_XOR, B_NOT, B_LEFT, B_RIGHT };
+
+enum XLib : uint8_t {
+    L_TEXT_SIZE, L_TEXT_SLICE, L_TEXT_FIND, L_TEXT_COMPARE, L_TEXT_UPPER, L_TEXT_LOWER, L_TEXT_WHOLE, L_TEXT_REAL,
+    L_TEXT_CODE, L_TEXT_LETTER, L_REAL_TEXT, L_READ_LINE, L_ARG_COUNT, L_ARG, L_EXIT, L_RANDOM, L_SEED,
+    L_FLOOR, L_CEIL, L_SIN, L_COS, L_TAN, L_LOG, L_EXP, L_POW, L_ATAN2,
+    L_COUNT,
+};
 
 struct XInst {
     uint8_t op;
@@ -45,7 +59,7 @@ struct XStr {
 };
 
 // What crosses to or from another language.
-enum XKind : uint8_t { X_NONE, X_NUMBER, X_TRUTH, X_TEXT_VALUE, X_REFERENCE };
+enum XKind : uint8_t { X_NONE, X_NUMBER, X_TRUTH, X_TEXT_VALUE, X_REFERENCE, X_REAL_VALUE };
 
 struct XParam {
     uint8_t kind;

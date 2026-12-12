@@ -406,7 +406,50 @@ pub fn chooseStatement(self: *Checker, subject: *const ast.Expr, arms: []const a
     return all_left;
 }
 
+/// `attempt` on a `maybe`: the first part runs with the value, the second when
+/// there is none.
+pub fn attemptMaybe(self: *Checker, a: anytype, line: u32) Error!bool {
+    const v = try self.value(a.source, null, .borrow);
+    const held = v.type.some orelse return self.d.fail(line, "`attempt` is for tasks that can fail and for `maybe` values", .{});
+    if (a.why != null) return self.d.fail(line, "a `maybe` has no reason to name; write `failed` alone", .{});
+    const missing = self.newLabel();
+    const end = self.newLabel();
+    const n = self.f.locals.items.len;
+    const at_entry = try self.snapshot(n);
+    try self.jumpIfZero(v.slot, missing);
+
+    if (a.name) |name| {
+        const i = try self.addLocal(name, held, if (a.flex) .flex else .fixed, line);
+        const slot = self.f.locals.items[i].slot;
+        try self.copyWords(slot, v.slot + 1, held.words);
+        try self.counted(.retain, slot, held);
+    }
+    const ok_left = try self.sequence(a.ok);
+    if (!ok_left) try self.releaseLocals(n);
+    self.f.locals.shrinkRetainingCapacity(n);
+    var after: ?[]u32 = if (ok_left) null else try self.snapshot(n);
+    if (!ok_left) try self.jump(end);
+
+    self.restore(at_entry);
+    try self.label(missing);
+    const failed_left = try self.sequence(a.failed);
+    if (!failed_left) {
+        try self.releaseLocals(n);
+        const state = try self.snapshot(n);
+        if (after) |x| merge(x, state) else after = state;
+    }
+    self.f.locals.shrinkRetainingCapacity(n);
+    try self.label(end);
+    if (after) |x| self.restore(x);
+    return ok_left and failed_left;
+}
+
 pub fn attemptStatement(self: *Checker, a: anytype, line: u32) Error!bool {
+    const failing = a.source.data == .call and switch (try self.callee(a.source.data.call.target)) {
+        .task => |t| t.errs != null,
+        else => false,
+    };
+    if (!failing) return self.attemptMaybe(a, line);
     const r = try self.failingCall(a.source);
     const failed = self.newLabel();
     const end = self.newLabel();
@@ -475,10 +518,12 @@ pub fn bindStatement(self: *Checker, is_check: bool, source: *const ast.Expr, de
     } else if (source.data == .call) {
         const c = source.data.call;
         switch (try self.callee(c.target)) {
-            .builtin => |b| if (b.gives == null) {
-                if (dest != null) return self.d.fail(line, "`{s}.{s}` gives nothing back", .{ b.library, b.name });
-                _ = try self.libraryCall(b, c.args, line);
-                return;
+            .library => |l| {
+                produced = try self.libraryTask(l.name, l.task, c.args, line);
+                if (produced == null) {
+                    if (dest != null) return self.d.fail(line, "`{s}.{s}` gives nothing back", .{ l.name, l.task });
+                    return;
+                }
             },
             .foreign => |t| if (t.gives == null) {
                 if (dest != null) return self.d.fail(line, "`{s}` gives nothing back", .{t.node.name});

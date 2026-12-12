@@ -4,6 +4,7 @@
 //!   \\ > text      a line the program must print
 //!   \\ ! text      text that must appear in the error output
 //!   \\ exit N      the program's exit code, when not 0
+//!   \\ < text      a line the program is given as input
 //!
 //! Files in a folder named `reject` must fail to compile with the `!` message.
 
@@ -11,12 +12,14 @@ const std = @import("std");
 
 const Expect = struct {
     out: []const u8,
+    in: []const u8,
     err: []const u8,
     code: u8,
 };
 
 fn expectations(arena: std.mem.Allocator, source: []const u8) !Expect {
     var out: std.ArrayList(u8) = .empty;
+    var in: std.ArrayList(u8) = .empty;
     var err: []const u8 = "";
     var code: u8 = 0;
     var lines = std.mem.splitScalar(u8, source, '\n');
@@ -24,7 +27,11 @@ fn expectations(arena: std.mem.Allocator, source: []const u8) !Expect {
         const line = std.mem.trimEnd(u8, raw, "\r");
         if (!std.mem.startsWith(u8, line, "\\\\")) break;
         const rest = std.mem.trimStart(u8, line[2..], " ");
-        if (std.mem.startsWith(u8, rest, "> ")) {
+        if (std.mem.startsWith(u8, rest, "<")) {
+            // `< ` with nothing after it is an empty line.
+            try in.appendSlice(arena, std.mem.trimStart(u8, rest[1..], " "));
+            try in.append(arena, '\n');
+        } else if (std.mem.startsWith(u8, rest, "> ")) {
             try out.appendSlice(arena, rest[2..]);
             try out.append(arena, '\n');
         } else if (std.mem.startsWith(u8, rest, "! ")) {
@@ -33,7 +40,7 @@ fn expectations(arena: std.mem.Allocator, source: []const u8) !Expect {
             code = try std.fmt.parseInt(u8, rest[5..], 10);
         }
     }
-    return .{ .out = out.items, .err = err, .code = code };
+    return .{ .out = out.items, .in = in.items, .err = err, .code = code };
 }
 
 fn exitCode(term: std.process.Child.Term) ?u8 {
@@ -91,7 +98,17 @@ pub fn main(init: std.process.Init) !u8 {
                         }
                         if (exitCode(built.term) != 0) break :problem built.stderr;
                         if (library) break :problem null;
-                        const ran = try std.process.run(arena, io, .{ .argv = &.{output} });
+                        // Input is given through the shell's `<`, which wants backslashes.
+                        var start: []const []const u8 = &.{output};
+                        if (want.in.len != 0) {
+                            const given = try std.fmt.allocPrint(arena, "{s}/{s}.in", .{ work, stem });
+                            try cwd.writeFile(io, .{ .sub_path = given, .data = want.in });
+                            start = try arena.dupe([]const u8, &.{
+                                "cmd", "/d", "/c", try std.mem.replaceOwned(u8, arena, output, "/", "\\"),
+                                "<",   try std.mem.replaceOwned(u8, arena, given, "/", "\\"),
+                            });
+                        }
+                        const ran = try std.process.run(arena, io, .{ .argv = start });
                         const out = try std.mem.replaceOwned(u8, arena, ran.stdout, "\r\n", "\n");
                         if (!std.mem.eql(u8, out, want.out)) break :problem try std.fmt.allocPrint(arena, "printed:\n{s}expected:\n{s}", .{ out, want.out });
                         if (exitCode(ran.term) != want.code) break :problem try std.fmt.allocPrint(arena, "exit code {?d}, expected {d}: {s}", .{ exitCode(ran.term), want.code, ran.stderr });

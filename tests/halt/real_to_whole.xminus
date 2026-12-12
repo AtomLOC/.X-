@@ -1,0 +1,7 @@
+\\ ! halt: real_to_whole.xminus:6: number out of range
+\\ exit 70
+use screen
+task main
+    1.0e19 -> new big
+    screen.say["{whole[big]}"]
+/task

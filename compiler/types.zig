@@ -1,6 +1,6 @@
 //! The kinds a value can have.
 
-pub const Tag = enum { int, limited, truth, text, record, choice, row };
+pub const Tag = enum { int, limited, real, truth, text, record, choice, row };
 
 pub const Field = struct { name: []const u8, type: *Type, offset: u32 };
 
@@ -19,6 +19,8 @@ pub const Type = struct {
     base: ?*Type = null,
     fields: []Field = &.{},
     variants: []Variant = &.{},
+    /// A choice made by the compiler for `maybe K` has K here.
+    some: ?*Type = null,
     /// Rows: how many items, and of what kind.
     len: u32 = 0,
     elem: ?*Type = null,
@@ -59,7 +61,9 @@ pub var natural = int("natural", 64, false);
 pub var natural8 = int("natural8", 8, false);
 pub var natural16 = int("natural16", 16, false);
 pub var natural32 = int("natural32", 32, false);
+pub var real: Type = .{ .tag = .real, .name = "real", .bits = 64 };
+pub var real32: Type = .{ .tag = .real, .name = "real32", .bits = 32 };
 pub var truth: Type = .{ .tag = .truth, .name = "truth" };
 pub var text: Type = .{ .tag = .text, .name = "text", .holds = true };
 
-pub const builtins = [_]*Type{ &whole, &whole8, &whole16, &whole32, &natural, &natural8, &natural16, &natural32, &truth, &text };
+pub const builtins = [_]*Type{ &whole, &whole8, &whole16, &whole32, &natural, &natural8, &natural16, &natural32, &real, &real32, &truth, &text };

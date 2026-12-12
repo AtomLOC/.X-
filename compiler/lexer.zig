@@ -7,6 +7,8 @@ const Error = diag.Error;
 pub const Tag = enum {
     name,
     number,
+    /// A number with a fraction part.
+    real_number,
     text,
     newline,
     /// `/word` at the start of a line; `lexeme` is the word.
@@ -166,11 +168,24 @@ pub fn lex(arena: std.mem.Allocator, d: *diag.Diag, source: []const u8, first_li
         }
         if (std.ascii.isDigit(c)) {
             while (i < source.len and (std.ascii.isDigit(source[i]) or source[i] == '_')) i += 1;
-            if (i + 1 < source.len and source[i] == '.' and std.ascii.isDigit(source[i + 1]))
-                return d.fail(line, "`real` numbers are not supported by this compiler yet", .{});
+            var tag: Tag = .number;
+            if (i + 1 < source.len and source[i] == '.' and std.ascii.isDigit(source[i + 1])) {
+                tag = .real_number;
+                i += 1;
+                while (i < source.len and (std.ascii.isDigit(source[i]) or source[i] == '_')) i += 1;
+                // An exponent: `2.5e8`, `1.0e-3`.
+                if (i + 1 < source.len and source[i] == 'e') {
+                    var k = i + 1;
+                    if (k + 1 < source.len and (source[k] == '+' or source[k] == '-')) k += 1;
+                    if (std.ascii.isDigit(source[k])) {
+                        i = k;
+                        while (i < source.len and std.ascii.isDigit(source[i])) i += 1;
+                    }
+                }
+            }
             if (i < source.len and std.ascii.isAlphabetic(source[i]))
                 return d.fail(line, "a number cannot run into a name", .{});
-            try out.append(arena, .{ .tag = .number, .lexeme = source[start..i], .line = line });
+            try out.append(arena, .{ .tag = tag, .lexeme = source[start..i], .line = line });
             continue;
         }
         if (c == '"') {

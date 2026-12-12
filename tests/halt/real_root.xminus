@@ -1,0 +1,8 @@
+\\ ! halt: real_root.xminus:7: the result is not a finite number
+\\ exit 70
+use screen
+use math
+task main
+    -1.0 -> new below
+    screen.say["{math.sqrt[below]}"]
+/task

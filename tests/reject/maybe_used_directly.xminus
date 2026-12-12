@@ -1,0 +1,5 @@
+\\ ! this is `maybe whole`, but `whole` is needed
+task main
+    some[3] -> new m
+    m -> new n ~ whole
+/task

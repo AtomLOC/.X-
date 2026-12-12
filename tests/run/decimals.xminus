@@ -1,0 +1,70 @@
+\\ Real numbers, their libraries and conversions.
+\\ > 0.75 -2.5 10.0 0.1 0.30000000000000004
+\\ > 1.0e+22 gives 1e+22
+\\ > less yes more no same yes
+\\ > 7 -7 3.0 12
+\\ > sqrt 1.4142135623730951 pow 1024.0
+\\ > floor -3.0 2.0 ceil -2.0 3.0
+\\ > round 3.0 -3.0 0.0 1.0
+\\ > abs 2.5 4 min 1.5 -2 max 9.0 7
+\\ > pi 3.141592653589793 sin 0.0 cos 1.0 log 0.0 exp 1.0
+\\ > single 0.33333334 0.3333333333333333 16777216.0
+\\ > area 78.53981633974483
+\\ > Point[x = 1.5, y = -2.0]
+\\ > natural 18446744073709551615 1.8446744073709552e+19
+use screen
+use math
+
+3.5 -> new radius_hint
+-4 -> new low_mark
+
+record Point
+    x ~ real
+    y ~ real
+/record
+
+kind Small = whole -10..10
+
+task area[r ~ real] gives real
+    need r >= 0.0
+    give math.pi[] * r * r
+/task
+
+task main
+    0.75 -> new a
+    -2.5 -> new b
+    10.0 -> new c
+    0.1 -> flex tenth
+    tenth + 0.2 -> new sum
+    screen.say["{a} {b} {c} {tenth} {sum}"]
+    1.0e22 -> new huge
+    screen.say["1.0e+22 gives {huge}"]
+    b < a -> new less
+    b > a -> new more
+    a is 0.75 -> new same
+    screen.say["less {less} more {more} same {same}"]
+
+    whole[7.9] -> new up
+    whole[-7.9] -> new down
+    real[3] -> new three
+    Small[10.5 - 0.5 * 1] -> flex fits ~ Small
+    screen.say["{up} {down} {three} {whole[12.9]}"]
+    math.sqrt[2.0] -> new root
+    screen.say["sqrt {root} pow {math.pow[2.0, 10.0]}"]
+    screen.say["floor {math.floor[-2.5]} {math.floor[2.5]} ceil {math.ceil[-2.5]} {math.ceil[2.5]}"]
+    screen.say["round {math.round[2.5]} {math.round[-2.5]} {math.round[0.49999999999999994]} {math.round[0.5]}"]
+    screen.say["abs {math.abs[b]} {math.abs[low_mark]} min {math.min[1.5, 2.0]} {math.min[3, -2]} max {math.max[c - 1.0, 2.0]} {math.max[7, 3]}"]
+    screen.say["pi {math.pi[]} sin {math.sin[0.0]} cos {math.cos[0.0]} log {math.log[1.0]} exp {math.exp[0.0]}"]
+
+    1.0 -> new one ~ real32
+    one / 3.0 -> new third32
+    1.0 / 3.0 -> new third
+    real32[16777217] -> new rounded
+    screen.say["single {third32} {third} {rounded}"]
+    screen.say["area {area[5.0]}"]
+    Point[x = 1.5, y = -2.0] -> new p
+    screen.say["{p}"]
+    18446744073709551615 -> new top ~ natural
+    screen.say["natural {top} {real[top]}"]
+    need natural[real[top] / 2.0] is 9223372036854775808
+/task

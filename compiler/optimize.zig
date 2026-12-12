@@ -58,18 +58,18 @@ fn uses(in: ir.Inst) Operands {
     var out: Operands = .{};
     switch (in.op) {
         .copy, .load, .addi, .neg, .not_, .range, .jz, .jnz, .say, .say_err, .itos, .retain, .release, .arg, .write, .wait, .extend, .cstring, .from_c => out.add(in.a),
-        .store, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp, .concat, .teq, .jcmp, .index => {
+        .store, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp, .concat, .teq, .jcmp, .index, .real, .fcmp, .bits => {
             out.add(in.a);
             out.add(in.b);
         },
-        .const_, .addr, .label, .jmp, .text, .call, .ret, .halt, .exit, .leak_check, .clear, .home, .key, .millis, .ffi => {},
+        .const_, .addr, .label, .jmp, .text, .call, .ret, .halt, .exit, .leak_check, .clear, .home, .key, .millis, .ffi, .lib => {},
     }
     return out;
 }
 
 fn def(in: ir.Inst) ?u32 {
     return switch (in.op) {
-        .const_, .copy, .addr, .load, .addi, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .neg, .not_, .cmp, .text, .concat, .itos, .teq, .call, .index, .key, .millis, .extend, .cstring, .from_c, .ffi => @intCast(in.dst),
+        .const_, .copy, .addr, .load, .addi, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .neg, .not_, .cmp, .text, .concat, .itos, .teq, .call, .index, .key, .millis, .extend, .cstring, .from_c, .ffi, .real, .fcmp, .bits, .lib => @intCast(in.dst),
         else => null,
     };
 }
@@ -84,7 +84,7 @@ fn endsBlock(op: ir.Op) bool {
 /// Whether the instruction calls something, destroying the passing registers.
 fn calls(op: ir.Op) bool {
     return switch (op) {
-        .call, .say, .say_err, .concat, .itos, .teq, .retain, .release, .leak_check, .exit, .halt, .write, .clear, .home, .key, .millis, .wait, .cstring, .from_c, .ffi => true,
+        .call, .say, .say_err, .concat, .itos, .teq, .retain, .release, .leak_check, .exit, .halt, .write, .clear, .home, .key, .millis, .wait, .cstring, .from_c, .ffi, .lib => true,
         else => false,
     };
 }
@@ -362,7 +362,7 @@ const Pass = struct {
                 if (std.mem.findScalar(u32, u.slice(), t) != null) {
                     if (user.a == in.dst) user.a = v;
                     switch (user.op) {
-                        .store, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp, .concat, .teq, .jcmp, .index => if (user.b == in.dst) {
+                        .store, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp, .concat, .teq, .jcmp, .index, .real, .fcmp, .bits => if (user.b == in.dst) {
                             user.b = v;
                         },
                         else => {},

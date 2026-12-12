@@ -22,6 +22,11 @@ enum Reg { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11 };
 // Condition codes as used in 0F 8x (jump) and 0F 9x (set).
 enum CC { O = 0x0, B = 0x2, AE = 0x3, E = 0x4, NE = 0x5, BE = 0x6, A = 0x7, S = 0x8, L = 0xC, GE = 0xD, LE = 0xE, G = 0xF };
 
+// Functions taken from ucrtbase.dll, part of Windows 10 and later, in the order of
+// `kCNames`. The older msvcrt.dll rounds decimals wrongly in the last digit.
+enum CFunction { C_SNPRINTF, C_STRTOD, C_FLOOR, C_CEIL, C_SIN, C_COS, C_TAN, C_LOG, C_EXP, C_POW, C_ATAN2, C_COUNT };
+const char* const kCNames[C_COUNT] = {"__stdio_common_vsprintf", "strtod", "floor", "ceil", "sin", "cos", "tan", "log", "exp", "pow", "atan2"};
+
 enum Runtime { kRelease, kRetain, kAlloc, kConcat, kItos, kTextEq, kWrite, kSay, kHalt, kHaltStack, kLeakCheck, kControl, kKey, kMillis, kWait, kFromC, kToC, kRuntimeCount };
 
 constexpr uint32_t kStackReserve = 8u << 20;
@@ -37,7 +42,8 @@ constexpr uint32_t kLockSlot = 24;      // one caller of a DLL at a time
 constexpr uint32_t kSavedRspSlot = 32;  // where a halt inside a DLL returns to
 constexpr uint32_t kErrorSlot = 40;     // what it says about it
 constexpr uint32_t kKeptSlot = 48;      // the text a DLL last gave back
-constexpr uint32_t kDataSize = 56;
+constexpr uint32_t kRandomSlot = 56;
+constexpr uint32_t kDataSize = 64;
 constexpr uint32_t kHostMargin = 64u << 10;  // stack left alone on a host's thread
 
 bool fits32(int64_t v) { return v >= INT32_MIN && v <= INT32_MAX; }
@@ -610,6 +616,7 @@ struct Gen {
         unlock();
         a.bytes({0x48, 0x83, 0xC4, 40});  // add rsp, 40
         a.bytes({0x31, 0xC0});            // xor eax, eax
+        a.bytes({0x0F, 0x57, 0xC0});      // xorps xmm0, xmm0
         restore_host_registers();
     }
 
@@ -682,6 +689,8 @@ struct Gen {
         return_with_string_registers();
     }
 
+#include "runtime_library.hpp"
+
     // What another language calls: the Windows convention on the outside, a task
     // call on the inside.
     void export_task(const XExport& e) {
@@ -693,7 +702,14 @@ struct Gen {
         stubs.clear();
 
         const int homes[] = {RCX, RDX, R8, R9};
-        for (int i = 0; i < 4; i++) a.store(RSP, 8 + 8 * i, homes[i]);
+        for (int i = 0; i < 4; i++) {
+            if (i < n && e.params[i].kind == X_REAL_VALUE) {
+                // movq [rsp+8+8i], xmm_i: decimals arrive in their own registers.
+                a.bytes({0x66, 0x0F, 0xD6, static_cast<uint8_t>(0x44 | (i << 3)), 0x24, static_cast<uint8_t>(8 + 8 * i)});
+            } else {
+                a.store(RSP, 8 + 8 * i, homes[i]);
+            }
+        }
         a.push_frame();
         save_host_registers();
         a.sub_rsp(frame);
@@ -717,6 +733,12 @@ struct Gen {
             a.load(p.kind == X_TEXT_VALUE ? RCX : RAX, RBP, 16 + 8 * i);
             if (p.kind == X_TEXT_VALUE) {
                 a.call(rt(kFromC));
+            } else if (p.kind == X_REAL_VALUE) {
+                if (p.width == 32) {
+                    a.bytes({0x66, 0x0F, 0x6E, 0xC0, 0xF3, 0x0F, 0x5A, 0xC0});  // widen it
+                    rax_from_xmm0();
+                }
+                unless_finite(stub(e.line, "a number was not finite"));
             } else if (p.kind == X_TRUTH) {
                 truth_rax();
             } else if (p.kind == X_REFERENCE) {
@@ -772,6 +794,10 @@ struct Gen {
         }
         unlock();
         a.load(RAX, RSP, kept);
+        if (e.result.kind == X_REAL_VALUE) {
+            xmm0_from(RAX);
+            if (e.result.width == 32) a.bytes({0xF2, 0x0F, 0x5A, 0xC0});
+        }
         a.lea(RSP, RBP, -56);
         restore_host_registers();
 
@@ -799,27 +825,57 @@ struct Gen {
         a.byte(0xC3);
     }
 
-    // Give every foreign function its place in the import tables.
+    size_t library_at(const std::string& name) {
+        size_t l = 0;
+        while (l < a.image.libraries.size() && a.image.libraries[l].name != name) l++;
+        if (l == a.image.libraries.size()) a.image.libraries.push_back({name, {}});
+        return l;
+    }
+
+    // The place of the `index`th function of library `l` among all the imports.
+    uint32_t import_slot(size_t l, size_t index) const {
+        uint32_t slot = kImportCount + 1;
+        for (size_t i = 0; i < l; i++) slot += static_cast<uint32_t>(a.image.libraries[i].functions.size()) + 1;
+        return slot + static_cast<uint32_t>(index);
+    }
+
+    // Give every function from another library its place in the import tables.
     void foreign_imports() {
-        foreign_slots.assign(program.nimports, 0);
+        for (uint32_t f = 0; f < program.nfuncs; f++) {
+            for (uint32_t i = 0; i < program.funcs[f].ncode; i++) {
+                const XInst& in = program.funcs[f].code[i];
+                if (in.op == X_LIB && in.imm >= 0 && in.imm < L_COUNT) used_lib[in.imm] = true;
+            }
+        }
+        std::vector<std::pair<size_t, size_t>> wanted;
         for (uint32_t i = 0; i < program.nimports; i++) {
             std::string name(program.imports[i].library.ptr, program.imports[i].library.len);
             if (name.find('.') == std::string::npos) name += ".dll";
-            size_t l = 0;
-            while (l < a.image.libraries.size() && a.image.libraries[l].name != name) l++;
-            if (l == a.image.libraries.size()) a.image.libraries.push_back({name, {}});
+            size_t l = library_at(name);
+            wanted.push_back({l, a.image.libraries[l].functions.size()});
             a.image.libraries[l].functions.push_back(std::string(program.imports[i].name.ptr, program.imports[i].name.len));
         }
-        uint32_t slot = kImportCount + 1;
-        for (const Library& l : a.image.libraries) {
-            for (const std::string& f : l.functions) {
-                for (uint32_t i = 0; i < program.nimports; i++) {
-                    if (f == std::string(program.imports[i].name.ptr, program.imports[i].name.len)) foreign_slots[i] = slot;
-                }
-                slot++;
-            }
-            slot++;  // the zero that ends each table
+        bool c_library = used_lib[L_REAL_TEXT] || used_lib[L_TEXT_REAL];
+        for (int r = L_FLOOR; r <= L_ATAN2; r++) c_library = c_library || used_lib[r];
+        size_t c = 0, c_first = 0, shell = 0, shell_first = 0;
+        if (c_library) {
+            c = library_at("ucrtbase.dll");
+            c_first = a.image.libraries[c].functions.size();
+            for (const char* name : kCNames) a.image.libraries[c].functions.push_back(name);
         }
+        const bool arguments = used_lib[L_ARG] || used_lib[L_ARG_COUNT];
+        if (arguments) {
+            shell = library_at("SHELL32.dll");
+            shell_first = a.image.libraries[shell].functions.size();
+            a.image.libraries[shell].functions.push_back("CommandLineToArgvW");
+        }
+        // Every list is complete, so places no longer move.
+        foreign_slots.clear();
+        for (const auto& w : wanted) foreign_slots.push_back(import_slot(w.first, w.second));
+        if (c_library) {
+            for (int i = 0; i < C_COUNT; i++) c_slot[i] = import_slot(c, c_first + i);
+        }
+        if (arguments) shell_slot = import_slot(shell, shell_first);
     }
 
     void runtime() {
@@ -1490,12 +1546,40 @@ struct Gen {
                 break;
             case X_FFI:
                 // The values are already where the Windows convention wants the
-                // fifth and later ones; load the first four into registers too.
+                // fifth and later ones; load the first four into both kinds of
+                // register, since a decimal is passed in an xmm one.
                 a.load(RCX, RSP, 0);
                 a.load(RDX, RSP, 8);
                 a.load(R8, RSP, 16);
                 a.load(R9, RSP, 24);
+                a.bytes({0x66, 0x48, 0x0F, 0x6E, 0xC1});  // movq xmm0, rcx
+                a.bytes({0x66, 0x48, 0x0F, 0x6E, 0xCA});  // movq xmm1, rdx
+                a.bytes({0x66, 0x49, 0x0F, 0x6E, 0xD0});  // movq xmm2, r8
+                a.bytes({0x66, 0x49, 0x0F, 0x6E, 0xD9});  // movq xmm3, r9
                 a.call_slot(foreign_slots[static_cast<size_t>(in.imm)]);
+                if (in.sub) rax_from_xmm0();
+                put(in.dst, RAX);
+                break;
+            case X_REAL: return real_instruction(in);
+            case X_BITS: return bit_instruction(in);
+            case X_FCMP: {
+                static const CC ordered[] = {E, NE, B, BE, A, AE};
+                if (in.sub > X_GE) return false;
+                get(RAX, in.a);
+                get(RCX, in.b);
+                xmm0_from(RAX);
+                xmm1_from(RCX);
+                a.bytes({0x66, 0x0F, 0x2E, 0xC1});  // ucomisd: no value is ever unordered
+                a.bytes({0x0F, static_cast<uint8_t>(0x90 | ordered[in.sub]), 0xC0});
+                a.bytes({0x0F, 0xB6, 0xC0});
+                put(in.dst, RAX);
+                break;
+            }
+            case X_LIB:
+                a.load(RCX, RSP, 0);
+                a.load(RDX, RSP, 8);
+                a.load(R8, RSP, 16);
+                a.call(lib(static_cast<int>(in.imm)));
                 put(in.dst, RAX);
                 break;
             case X_ARG: {
@@ -1538,7 +1622,8 @@ struct Gen {
         uint32_t args = 0;
         for (uint32_t i = 0; i < f.ncode; i++) {
             if (f.code[i].op == X_ARG && f.code[i].imm + 1 > args) args = static_cast<uint32_t>(f.code[i].imm + 1);
-            if (f.code[i].op == X_FFI && args < 4) args = 4;  // room Windows functions expect
+            // Room Windows functions expect, and that `.lib` reads its values from.
+            if ((f.code[i].op == X_FFI || f.code[i].op == X_LIB) && args < 4) args = 4;
         }
         out_bytes = static_cast<int32_t>(8 * args);
 
@@ -1638,7 +1723,7 @@ struct Gen {
         func_label = a.new_label();
         for (uint32_t i = 1; i < program.nfuncs; i++) a.new_label();
         runtime_label = a.new_label();
-        for (int i = 1; i < kRuntimeCount; i++) a.new_label();
+        for (int i = 1; i < kRuntimeCount + L_COUNT; i++) a.new_label();
         lib_fail = a.new_label();
         if (program.library) {
             a.image.dll = true;
@@ -1652,6 +1737,7 @@ struct Gen {
         runtime();
         console_runtime();
         text_runtime();
+        library_routines();
         for (uint32_t i = 0; i < program.nfuncs; i++) {
             if (!function(i)) return false;
         }

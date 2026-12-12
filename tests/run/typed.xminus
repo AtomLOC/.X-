@@ -1,0 +1,27 @@
+\\ Typed lines, read until input ends.
+\\ < 12
+\\ < héllo 中
+\\ < 
+\\ < 30
+\\ > you said [héllo 中] 7
+\\ > you said [] 0
+\\ > total 42 from 4 lines
+use screen
+
+task main
+    0 -> flex total
+    0 -> flex lines
+    forever
+        attempt screen.read[] -> new line
+            lines + 1 -> lines
+            attempt text.whole[line] -> new n
+                total + n -> total
+            failed
+                screen.say["you said [{line}] {line.size}"]
+            /attempt
+        failed
+            stop
+        /attempt
+    /forever
+    screen.say["total {total} from {lines} lines"]
+/task

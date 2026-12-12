@@ -1,0 +1,7 @@
+\\ ! halt: empty_range.xminus:6: there is no number in this range
+\\ exit 70
+use screen
+use math
+task main
+    screen.say["{math.random[5, 4]}"]
+/task

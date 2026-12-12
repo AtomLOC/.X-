@@ -1,0 +1,7 @@
+\\ ! halt: real_divide.xminus:6: division by zero
+\\ exit 70
+use screen
+task main
+    0.0 -> new nothing
+    screen.say["{1.0 / nothing}"]
+/task

@@ -1,0 +1,4 @@
+\\ ! which kind of `none`
+task main
+    none -> new m
+/task

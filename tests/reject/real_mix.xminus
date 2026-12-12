@@ -1,0 +1,6 @@
+\\ ! cannot be used together
+task main
+    1 -> new a
+    2.0 -> new b
+    a + b -> new c
+/task

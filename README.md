@@ -11,6 +11,9 @@ task main
 /task
 ```
 
+It has whole and decimal numbers, text, records, choices, rows, `maybe`, typed input,
+program arguments, and `math`, `bits` and `text` tools. Lists and tables are not built yet.
+
 ## Use
 
 Needs Zig 0.17.0 and Windows on x86-64.
@@ -86,11 +89,11 @@ both with and without the optimiser.
 | Path | Contents |
 |---|---|
 | `compiler/lexer.zig`, `parser.zig`, `ast.zig` | source text to syntax tree |
-| `compiler/check.zig`, `types.zig` | safety rules, ownership, lowering to instructions |
+| `compiler/check.zig`, `check/`, `types.zig` | safety rules, ownership, lowering to instructions |
 | `compiler/ir.zig`, `backend/xir.h` | the instructions passed from Zig to C++ |
 | `compiler/optimize.zig` | folding, copy removal, register allocation |
-| `compiler/backend/emit.cpp` | x86-64 machine code and the small runtime |
+| `compiler/backend/emit.cpp`, `runtime_library.hpp` | x86-64 machine code and the small runtime |
 | `compiler/backend/pe.cpp` | the Windows `.exe` or `.dll` file |
-| `examples/` | `hello` and `safety` build today; the other three need features not built yet |
+| `examples/` | `hello`, `safety` and `marks` build today; the other three need features not built yet |
 | `bench/` | the programs timed in SPEC section 16 |
 | `games/` | `snake.xminus`, a game written in X- |

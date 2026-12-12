@@ -1,0 +1,85 @@
+\\ `maybe` in records, rows, tasks and `choose`, holding texts.
+\\ > some[5] none yes no yes
+\\ > got anna
+\\ > no user 2
+\\ > 1 is bo
+\\ > Slot[who = some[cy], n = 1] Slot[who = none, n = 1]
+\\ > row 1 empty 2 full
+\\ > chosen 9
+\\ > nested inner
+use screen
+
+record Slot
+    who ~ maybe text
+    n ~ whole
+/record
+
+task find_user[id ~ whole] gives maybe text
+    when id is 0
+        give some["anna"]
+    orwhen id is 1
+        "b" -> new first
+        give some["{first}o"]
+    /when
+    give none
+/task
+
+task main
+    some[5] -> new five
+    none -> new nothing ~ maybe whole
+    five is not none -> new a
+    five is none -> new b
+    nothing is none -> new c
+    screen.say["{five} {nothing} {a} {b} {c}"]
+    each id in 0 upto 1
+        attempt find_user[id] -> new name
+            screen.say["got {name}"]
+        failed
+            screen.say["no user {id}"]
+        /attempt
+    /each
+    attempt find_user[2] -> new missing
+        screen.say["wrong {missing}"]
+    failed
+        screen.say["no user 2"]
+    /attempt
+    find_user[1] -> flex kept
+    choose kept
+        on some[who]
+            screen.say["1 is {who}"]
+        on none
+            screen.say["wrong"]
+    /choose
+    "c" -> new letter
+    Slot[who = some["{letter}y"], n = 1] -> flex slot
+    copy slot -> flex other
+    none -> other.who
+    screen.say["{slot} {other}"]
+    row[3] of maybe text[none] -> flex seats
+    copy kept -> seats#1
+    0 -> flex empty
+    0 -> flex full
+    each i in 0 upto seats.size
+        when seats#i is none
+            empty + 1 -> empty
+        otherwise
+            full + 1 -> full
+        /when
+    /each
+    screen.say["row {full} empty {empty} full"]
+    none -> kept
+    some[9] -> flex number
+    attempt number -> flex taken
+        taken + 0 -> taken
+        screen.say["chosen {taken}"]
+    failed
+    /attempt
+    some[some["inner"]] -> new deep
+    attempt deep -> new middle
+        attempt middle -> new word
+            screen.say["nested {word}"]
+        failed
+        /attempt
+    failed
+    /attempt
+/task

@@ -49,6 +49,8 @@ total + limit -> total       \\ change an existing flexible name
 - `new` and `flex` create a name. A bare `->` only changes an existing one, so a
   misspelled name is a compile error and never a silent new variable.
 - Every name has a value from the moment it exists.
+- A line at the top level, such as `10 -> new limit`, names a value fixed for the whole file.
+  It must be written out as a number, a text without braces, `yes` or `no`.
 - A name may not hide another name from an outer block.
 
 ## 4. Kinds (types)
@@ -368,7 +370,7 @@ second compiler output (WebAssembly and a browser graphics path) and is not desi
 ```
 file      = use* item*
 use       = "use" NAME
-item      = "public"? (task | record | choice | skill | kind | foreign)
+item      = "public"? (task | record | choice | skill | kind | foreign) | constant
 
 task      = ("gpu" | "corner" | "dot")? "task" NAME params? result? generic? per?
             contract* statement* "/task"
@@ -386,6 +388,7 @@ variant   = NAME ("[" field ("," field)* "]")?
 skill     = "skill" NAME signature* "/skill"
 signature = "task" NAME params? result?
 kind      = "kind" NAME "=" type (expr ".." expr)?
+constant  = expr "->" "new" NAME ("~" type)?
 foreign   = "foreign" TEXT signature* "/foreign"
 
 statement = bind | "need" expr | when | each | during | forever | choose | attempt | together
@@ -435,7 +438,8 @@ Compiler 0.1 is written in Zig and C++. It writes x86-64 machine code and the `.
 itself. It never turns X- into another language, and it uses no LLVM for X- programs.
 
 **Builds:** `task` with `change` and `take` parameters, recursion, `need` and `promise`,
-whole and natural kinds, `truth`, `text`, limited kinds, records, choices, rows, `when`,
+whole, natural and real kinds, `truth`, `text`, limited kinds, records, choices, rows,
+`maybe`, fixed values at the top of a file, `when`,
 `each` (`thru`, `upto`), `during`, `forever`, `stop`, `skip`, `choose`, `else` failures with
 `check`, `attempt` and `fail`, `copy`, `move`, `public task`, `foreign` and `raw`.
 
@@ -455,6 +459,40 @@ in brackets: `r#(i + 1)`. A row holds at most 4096 values.
 | `clock.millis[]` | gives milliseconds since the computer started |
 | `clock.wait[n]` | waits `n` milliseconds |
 
+| `screen.read[]` | waits for a typed line: `maybe text`, `none` once input has finished |
+| `program.arg_count[]`, `program.arg[i]` | how many arguments the program was given, and each as `maybe text` |
+| `program.exit[code]` | ends the program with a code from 0 to 255 |
+| `math.abs`, `math.min`, `math.max` | work on signed and real numbers (`min`, `max` on any number) |
+| `math.sqrt`, `pow`, `floor`, `ceil`, `round`, `sin`, `cos`, `tan`, `atan2`, `log`, `exp`, `pi` | real numbers; `round` takes halves away from zero |
+| `math.random[low, high]`, `math.seed[n]` | a whole number from `low` to `high`, both included; not for secrets |
+| `bits.and`, `or`, `xor`, `not`, `left`, `right` | the bits of whole and natural numbers |
+
+**Text** needs no `use`. Sizes and places count characters, not bytes.
+
+| Written | Gives |
+|---|---|
+| `t.size`, `t#i` | how many characters, and the one at `i` as a text |
+| `text.slice[t, from, count]` | part of `t` |
+| `text.find[t, part]` | `maybe whole`: where `part` first starts |
+| `text.upper[t]`, `text.lower[t]` | changes the letters `a` to `z` only |
+| `text.whole[t]`, `text.real[t]` | `maybe whole`, `maybe real`: the number `t` spells, or `none` |
+| `text.code[t]`, `text.letter[n]` | a character's number, and the character with a number |
+| `<`, `>`, `<=`, `>=` | order by character numbers |
+
+`t#i` and `text.slice` halt outside the text.
+
+**Real numbers** are never infinite or "not a number": a result that would be, and division
+by zero, halts. Whole and real do not mix without `real[n]` or `whole[x]`; `whole[x]` drops
+the fraction and halts if the result does not fit. A real prints with as few digits as give
+the same number back, always with a `.` or an `e` (numbers below about 2.2e-308 may show
+more digits than needed).
+
+**`maybe K`** is `some[value]` or `none`. Get the value with `attempt` (its `failed` has no
+reason to name) or `choose` (`on some[x]`, `on none`), or ask `m is none`.
+
+A shift by less than 0 or by at least the number's width halts, as does `math.random` when
+`high` is below `low`.
+
 A key is `a` to `z`, `0` to `9`, `up`, `down`, `left`, `right`, `space`, `enter` or
 `escape`. When input comes from a file or pipe, each `screen.key[]` reads one character of
 it, and gives `escape` once it has run out.
@@ -465,6 +503,7 @@ it, and gives `escape` once it has run out.
 |---|---|---|
 | `whole`, `natural` and their sized forms, limited kinds | the integer of that width (`int64_t` for `whole`) | value, result |
 | `truth` | a one-byte bool | value, result |
+| `real`, `real32` | `double`, `float` | value, result |
 | `text` | a pointer to UTF-8 ending in a zero byte | value, result |
 | `change` on a record or row of `whole` and `natural` | a pointer to 64-bit integers, in order | value |
 
@@ -478,6 +517,8 @@ it, and gives `escape` once it has run out.
   lock around the call and the read.
 - `xm_live()` gives the number of texts still held, for tests.
 - A public task takes at most 64 values and cannot use `else` or `take`.
+- A real that is infinite or "not a number" is refused like any other broken rule.
+- A library cannot use `program`.
 
 **Calling other libraries.** `foreign "name"` lists tasks in `name.dll`, called only inside
 `raw`. They may read numbers, `truth` and `text`, use `change` on a number or on a record or
@@ -485,8 +526,8 @@ row of `whole` and `natural`, and give back a number, `truth` or `text`. A given
 is copied and the library's own memory is not freed. A wrong declaration can crash the
 program: the compiler cannot check it. A missing function stops the program as it starts.
 
-**Not yet:** `real`, lists, tables, `maybe`, `each item in`, skills, generics,
-method-style calls, doing things at once, `address`, `real` across a library, GPU tasks, and other
+**Not yet:** lists, tables, `each item in`, several files, skills, generics,
+method-style calls, doing things at once, `address`, GPU tasks, and other
 libraries. The compiler says so when a program uses one.
 
 **Differences from the design:** every contract and limit is checked while running, except
@@ -512,6 +553,11 @@ figure.
 | `texts` | a million short-lived texts | 138 ms | 140 ms | 136 ms |
 
 The first two "without" figures come from the compiler before the optimiser existed.
+Decimals were timed later, on 12 December 2026, best of seven: `reals` (about 26 million
+steps of decimal arithmetic in a loop) took 313 ms in X- and 63 ms in Rust. X- is about five
+times slower here: the optimiser keeps decimals in integer registers, so every operation
+moves its values across and back.
+
 These programs cannot show how X- does on large arrays, where Rust can process several
 items per instruction, and rows have not been timed. Tasks are not yet inlined into their
 callers, and a task with more than 8192 values is left unoptimised.

@@ -1,0 +1,7 @@
+\\ ! halt: real_overflow.xminus:6: number overflow
+\\ exit 70
+use screen
+task main
+    1.0e200 -> new big
+    screen.say["{big * big}"]
+/task

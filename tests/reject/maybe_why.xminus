@@ -1,0 +1,7 @@
+\\ ! no reason to name
+task main
+    some[3] -> new m
+    attempt m -> new n
+    failed why
+    /attempt
+/task

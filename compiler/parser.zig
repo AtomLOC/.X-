@@ -73,7 +73,7 @@ pub const Parser = struct {
         const e = try self.arena.create(ast.Expr);
         e.* = .{ .line = line, .data = data };
         const below: u32 = switch (e.data) {
-            .number, .truth, .name => 0,
+            .number, .real, .none, .truth, .name => 0,
             .text => |parts| blk: {
                 var most: u32 = 0;
                 for (parts) |part| switch (part) {
@@ -118,6 +118,7 @@ pub const Parser = struct {
         var choices: std.ArrayList(ast.Choice) = .empty;
         var kinds: std.ArrayList(ast.Kind) = .empty;
         var foreign: std.ArrayList(ast.Foreign) = .empty;
+        var consts: std.ArrayList(ast.Const) = .empty;
 
         while (true) {
             while (self.accept(.newline)) {}
@@ -128,8 +129,10 @@ pub const Parser = struct {
                 .kw_use => {
                     _ = self.advance();
                     const module = try self.name("a module name");
-                    if (!std.mem.eql(u8, module, "screen") and !std.mem.eql(u8, module, "clock"))
-                        return self.d.fail(t.line, "the `{s}` library is not built yet; only `screen` and `clock` are", .{module});
+                    const libraries = [_][]const u8{ "screen", "clock", "math", "bits", "program" };
+                    for (libraries) |known| {
+                        if (std.mem.eql(u8, module, known)) break;
+                    } else return self.d.fail(t.line, "the `{s}` library is not built yet; `screen`, `clock`, `math`, `bits` and `program` are", .{module});
                     try uses.append(self.arena, module);
                     try self.endLine();
                 },
@@ -143,9 +146,14 @@ pub const Parser = struct {
                 .kw_choice => try choices.append(self.arena, try self.choice()),
                 .kw_kind => try kinds.append(self.arena, try self.kind()),
                 .kw_skill => return self.d.fail(t.line, "`{s}` is not supported by this compiler yet", .{t.lexeme}),
+                .number, .real_number, .text, .kw_yes, .kw_no, .minus, .lparen => try consts.append(self.arena, try self.constantLine()),
                 else => {
                     if (self.isWord("gpu") or self.isWord("corner") or self.isWord("dot"))
                         return self.d.fail(t.line, "GPU tasks are not supported by this compiler yet", .{});
+                    if (t.tag == .name) {
+                        try consts.append(self.arena, try self.constantLine());
+                        continue;
+                    }
                     return self.d.fail(t.line, "expected `task`, `record`, `choice`, `kind` or `use`{s}", .{try self.found(t)});
                 },
             }
@@ -157,7 +165,20 @@ pub const Parser = struct {
             .choices = choices.items,
             .kinds = kinds.items,
             .foreign = foreign.items,
+            .consts = consts.items,
         };
+    }
+
+    fn constantLine(self: *Parser) Error!ast.Const {
+        const line = self.peek().line;
+        const value = try self.expr();
+        _ = try self.expect(.arrow, "`->` (only tasks, kinds, records, choices and fixed values go at the top of a file)");
+        if (!self.accept(.kw_new)) return self.d.fail(line, "a value at the top of a file is fixed; write `new`", .{});
+        const const_name = try self.name("a name");
+        var type_ref: ?ast.TypeRef = null;
+        if (self.accept(.tilde)) type_ref = try self.typeRef();
+        try self.endLine();
+        return .{ .name = const_name, .line = line, .value = value, .type = type_ref };
     }
 
     /// `foreign "library"` followed by task lines without bodies, then `/foreign`.
@@ -200,6 +221,13 @@ pub const Parser = struct {
 
     fn typeRef(self: *Parser) Error!ast.TypeRef {
         const t = try self.expect(.name, "a kind");
+        if (std.mem.eql(u8, t.lexeme, "maybe")) {
+            try self.enter();
+            defer self.depth -= 1;
+            const inner = try self.arena.create(ast.TypeRef);
+            inner.* = try self.typeRef();
+            return .{ .name = "maybe", .line = t.line, .maybe = inner };
+        }
         if (std.mem.eql(u8, t.lexeme, "row")) {
             try self.enter();
             defer self.depth -= 1;
@@ -214,7 +242,7 @@ pub const Parser = struct {
             row.* = .{ .len = len, .elem = try self.typeRef() };
             return .{ .name = "row", .line = t.line, .row = row };
         }
-        const unsupported = [_][]const u8{ "list", "table", "maybe", "lane", "pool", "guarded", "handle", "real", "real32", "address", "gpu" };
+        const unsupported = [_][]const u8{ "list", "table", "lane", "pool", "guarded", "handle", "address", "gpu" };
         for (unsupported) |u| {
             if (std.mem.eql(u8, t.lexeme, u))
                 return self.d.fail(t.line, "`{s}` is not supported by this compiler yet", .{u});
@@ -342,7 +370,7 @@ pub const Parser = struct {
                 .close, .eof, .kw_orwhen, .kw_otherwise, .kw_failed => return,
                 else => {},
             }
-            if (self.isWord("on") and self.peekAt(1).tag == .name) return;
+            if (self.isWord("on") and (self.peekAt(1).tag == .name or self.peekAt(1).tag == .kw_none)) return;
             try out.append(self.arena, try self.statement());
         }
     }
@@ -481,7 +509,7 @@ pub const Parser = struct {
             while (self.accept(.newline)) {}
             if (self.isWord("on")) {
                 const arm_line = self.advance().line;
-                const variant = try self.name("a case name");
+                const variant = if (self.peek().tag == .kw_none) self.advance().lexeme else try self.name("a case name");
                 var binds: std.ArrayList([]const u8) = .empty;
                 if (self.accept(.lbracket)) {
                     while (self.peek().tag != .rbracket) {
@@ -719,7 +747,16 @@ pub const Parser = struct {
                 _ = try self.expect(.rparen, "`)`");
                 return e;
             },
-            .kw_none => return self.d.fail(t.line, "`maybe` is not supported by this compiler yet", .{}),
+            .kw_none => return self.create(t.line, .none),
+            .real_number => {
+                var digits: std.ArrayList(u8) = .empty;
+                for (t.lexeme) |c| {
+                    if (c != '_') try digits.append(self.arena, c);
+                }
+                const value = std.fmt.parseFloat(f64, digits.items) catch return self.d.fail(t.line, "this is not a usable number", .{});
+                if (!std.math.isFinite(value)) return self.d.fail(t.line, "this number is too large", .{});
+                return self.create(t.line, .{ .real = value });
+            },
             .lbrace => return self.d.fail(t.line, "lists are not supported by this compiler yet", .{}),
             else => return self.d.fail(t.line, "expected a value{s}", .{try self.found(t)}),
         }

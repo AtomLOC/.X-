@@ -106,16 +106,21 @@ pub const Function = struct {
     raw_depth: u32 = 0,
 };
 
+pub const Constant = struct { value: *const ast.Expr, type: ?*Type };
+
 pub const Checker = struct {
     arena: std.mem.Allocator,
+    consts: std.StringHashMapUnmanaged(Constant) = .empty,
+    /// The libraries named with `use`.
+    used: std.StringHashMapUnmanaged(void) = .empty,
+    /// The `maybe` kinds made so far.
+    maybes: std.ArrayList(*Type) = .empty,
     d: *diag.Diag,
     types_by_name: std.StringHashMapUnmanaged(*Type) = .empty,
     tasks: std.StringHashMapUnmanaged(*TaskInfo) = .empty,
     globals_folded: std.StringHashMapUnmanaged([]const u8) = .empty,
     strings: std.ArrayList(ir.Str) = .empty,
     string_index: std.StringHashMapUnmanaged(u32) = .empty,
-    uses_screen: bool = false,
-    uses_clock: bool = false,
     rows: std.ArrayList(*Type) = .empty,
     laid_out: bool = false,
     optimise: bool = true,
@@ -129,6 +134,7 @@ pub const Checker = struct {
     pub const declareGlobal = declare_file.declareGlobal;
     pub const lookupType = declare_file.lookupType;
     pub const rowType = declare_file.rowType;
+    pub const maybeType = declare_file.maybeType;
     pub const declare = declare_file.declare;
     pub const declareFields = declare_file.declareFields;
     pub const layout = declare_file.layout;
@@ -187,7 +193,18 @@ pub const Checker = struct {
     pub const number = places_file.number;
 
     // ───────── check/expr.zig ─────────
+    pub const isLiteral = expr_file.isLiteral;
+    pub const hasReal = expr_file.hasReal;
+    const library_file = @import("check/library.zig");
+    pub const libraryTask = library_file.libraryTask;
+    pub const callLib = library_file.callLib;
+    pub const textPart = library_file.textPart;
+
     const expr_file = @import("check/expr.zig");
+    pub const part = expr_file.part;
+    pub const textSize = expr_file.textSize;
+    pub const letterAt = expr_file.letterAt;
+    pub const someArgument = expr_file.someArgument;
     pub const value = expr_file.value;
     pub const moveOut = expr_file.moveOut;
     pub const binaryValue = expr_file.binaryValue;
@@ -200,7 +217,6 @@ pub const Checker = struct {
     const calls_file = @import("check/calls.zig");
     pub const callee = calls_file.callee;
     pub const callValue = calls_file.callValue;
-    pub const libraryCall = calls_file.libraryCall;
     pub const recordValue = calls_file.recordValue;
     pub const variant = calls_file.variant;
     pub const rootName = calls_file.rootName;
@@ -210,6 +226,7 @@ pub const Checker = struct {
 
     // ───────── check/stmt.zig ─────────
     const stmt_file = @import("check/stmt.zig");
+    pub const attemptMaybe = stmt_file.attemptMaybe;
     pub const promises = stmt_file.promises;
     pub const leave = stmt_file.leave;
     pub const writeResult = stmt_file.writeResult;
@@ -311,6 +328,9 @@ pub const Checker = struct {
     }
 
     pub fn run(self: *Checker, program: ast.Program, file_name: []const u8, check_leaks: bool) Error!ir.Program {
+        // Fixed values are worked out before any task, in a place of their own.
+        var outside: Function = .{};
+        self.f = &outside;
         try self.declare(program);
         const main_task = self.tasks.get("main");
         if (main_task) |m| {

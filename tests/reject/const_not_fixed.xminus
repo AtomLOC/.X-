@@ -1,0 +1,7 @@
+\\ ! must be a number, a text without braces
+task f gives whole
+    give 1
+/task
+f[] -> new x
+task main
+/task

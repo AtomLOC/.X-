@@ -17,6 +17,7 @@ const char* const kImportNames[kImportCount] = {
     "GetStdHandle", "WriteFile", "ExitProcess", "GetProcessHeap", "HeapAlloc", "HeapFree", "SetConsoleOutputCP",
     "ReadFile", "Sleep", "GetTickCount64", "GetNumberOfConsoleInputEvents", "ReadConsoleInputW", "GetConsoleMode", "SetConsoleMode",
     "AcquireSRWLockExclusive", "ReleaseSRWLockExclusive", "GetCurrentThreadStackLimits", "HeapCreate", "HeapDestroy",
+    "ReadConsoleW", "GetCommandLineW", "WideCharToMultiByte", "LocalFree", "QueryPerformanceCounter",
 };
 
 uint32_t align_up(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }

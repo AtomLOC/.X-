@@ -1,0 +1,13 @@
+\\ Arguments and an exit code.
+\\ > arguments 0 none
+\\ exit 7
+use screen
+use program
+
+task main
+    program.arg_count[] -> new count
+    program.arg[0] -> new first
+    screen.say["arguments {count} {first}"]
+    program.exit[7]
+    screen.say["not reached"]
+/task
