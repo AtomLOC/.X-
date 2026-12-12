@@ -1,0 +1,4 @@
+\\ ! write `use math`
+task main
+    math.abs[1] -> new a
+/task

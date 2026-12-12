@@ -1,0 +1,47 @@
+\\ Real numbers across `foreign`: msvcrt and an X- library.
+\\ > foreign 2.5 1.4142135 8.0
+\\ > average 2.5
+\\ > mixed 654321.0
+\\ > half 1.25
+\\ > stats 4.5 2
+use screen
+
+record Stats
+    total ~ real
+    count ~ whole
+/record
+
+foreign "msvcrt"
+    task fabs[x ~ real] gives real
+    task sqrtf[x ~ real32] gives real32
+    task ldexp[x ~ real, by ~ whole32] gives real
+/foreign
+
+foreign "reals"
+    task average[a ~ real, b ~ real] gives real
+    task mixed[a ~ whole, b ~ real, c ~ whole32, d ~ real32, e ~ real, f ~ real32] gives real
+    task half[x ~ real32] gives real32
+    task add_to[change s ~ Stats, x ~ real]
+/foreign
+
+task main
+    -2.5 -> new low
+    2.0 -> new two ~ real32
+    raw
+        fabs[low] -> new a
+        sqrtf[two] -> new b
+        ldexp[1.0, 3] -> new c
+        screen.say["foreign {a} {b} {c}"]
+        average[2.0, 3.0] -> new m
+        screen.say["average {m}"]
+        mixed[1, 2.0, 3, 4.0, 5.0, 6.0] -> new all
+        screen.say["mixed {all}"]
+        2.5 -> new x ~ real32
+        half[x] -> new h
+        screen.say["half {h}"]
+        Stats[total = 0.0, count = 0] -> flex s
+        add_to[change s, 1.5]
+        add_to[change s, 3.0]
+        screen.say["stats {s.total} {s.count}"]
+    /raw
+/task

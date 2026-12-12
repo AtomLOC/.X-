@@ -1,7 +1,7 @@
 //! The parsed program.
 
 /// A kind as written: a name, or `row[len] of elem`.
-pub const TypeRef = struct { name: []const u8, line: u32, row: ?*const Row = null };
+pub const TypeRef = struct { name: []const u8, line: u32, row: ?*const Row = null, maybe: ?*const TypeRef = null };
 
 pub const Row = struct { len: u64, elem: TypeRef };
 
@@ -28,6 +28,9 @@ pub const Expr = struct {
     line: u32,
     data: union(enum) {
         number: u64,
+        real: f64,
+        /// The empty `maybe`.
+        none,
         truth: bool,
         text: []const Part,
         name: []const u8,
@@ -120,7 +123,11 @@ pub const Foreign = struct {
     gives: ?TypeRef,
 };
 
+/// `100 -> new limit` at the top of a file.
+pub const Const = struct { name: []const u8, line: u32, value: *Expr, type: ?TypeRef };
+
 pub const Program = struct {
+    consts: []const Const = &.{},
     foreign: []const Foreign = &.{},
     uses: []const []const u8,
     tasks: []const Task,

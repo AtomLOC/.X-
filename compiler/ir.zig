@@ -53,7 +53,22 @@ pub const Op = enum(u8) {
     extend, // dst = a cut to width bits (sign says how); sub = 1 makes it a truth
     cstring, // dst = a copy of text a ending in a zero byte, for other languages
     from_c, // dst = text copied from the zero-ended bytes at address a
-    ffi, // dst = what foreign function number imm gives back
+    ffi, // dst = what foreign function number imm gives back (sub = 1: a real)
+    real, // dst = a <RealOp in sub> b on reals; width says which real
+    fcmp, // dst = whether the Cond in sub holds for two reals
+    bits, // dst = a <BitOp in sub> b
+    lib, // dst = what runtime routine number imm gives for the outgoing arguments
+};
+
+pub const RealOp = enum(u8) { add, sub, mul, div, neg, from_whole, from_natural, to_whole, to_natural, single, to_bits32, from_bits32, check, sqrt };
+
+pub const BitOp = enum(u8) { and_, or_, xor, not_, left, right };
+
+/// Runtime routines reached through `.lib`. Mirrors `XLib` in `backend/xir.h`.
+pub const Lib = enum(u8) {
+    text_size, text_slice, text_find, text_compare, text_upper, text_lower, text_whole, text_real,
+    text_code, text_letter, real_text, read_line, arg_count, arg, exit, random, seed,
+    floor, ceil, sin, cos, tan, log, exp, pow, atan2,
 };
 
 pub const Cond = enum(u8) { eq, ne, lt, le, gt, ge };
@@ -87,7 +102,7 @@ pub const Str = extern struct { ptr: [*]const u8, len: u32 };
 
 /// A value crossing to or from another language.
 pub const Param = extern struct {
-    pub const Kind = enum(u8) { none, number, truth, text, reference };
+    pub const Kind = enum(u8) { none, number, truth, text, reference, real };
     kind: Kind = .none,
     width: u8 = 64,
     sign: u8 = 1,

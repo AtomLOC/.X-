@@ -1,0 +1,5 @@
+\\ ! a library cannot use `program`
+use program
+public task stop_all
+    program.exit[1]
+/task

@@ -1,0 +1,27 @@
+\\ Decimal arithmetic in a tight loop: how many steps points take to escape.
+use screen
+
+task escape[cr ~ real, ci ~ real] gives whole
+    0.0 -> flex x
+    0.0 -> flex y
+    0 -> flex n
+    during n < 500 and x * x + y * y <= 4.0
+        x * x - y * y + cr -> new next_x
+        2.0 * x * y + ci -> y
+        next_x -> x
+        n + 1 -> n
+    /during
+    give n
+/task
+
+task main
+    0 -> flex total
+    each row_number in 0 upto 400
+        each column in 0 upto 600
+            real[column] * 0.005 - 2.0 -> new cr
+            real[row_number] * 0.006 - 1.2 -> new ci
+            total + escape[cr, ci] -> total
+        /each
+    /each
+    screen.say["{total}"]
+/task

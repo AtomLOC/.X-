@@ -41,6 +41,7 @@ pub fn declareGlobal(self: *Checker, name: []const u8, line: u32) Error!void {
 
 pub fn lookupType(self: *Checker, ref: ast.TypeRef) Error!*Type {
     if (ref.row) |row| return self.rowType(try self.lookupType(row.elem), row.len, ref.line);
+    if (ref.maybe) |inner| return self.maybeType(try self.lookupType(inner.*), ref.line);
     return self.types_by_name.get(ref.name) orelse
         self.d.fail(ref.line, "there is no kind called `{s}`", .{ref.name});
 }
@@ -71,9 +72,39 @@ pub fn declare(self: *Checker, program: ast.Program) Error!void {
         try self.declareGlobal(t.name, 0);
         try self.types_by_name.put(self.arena, t.name, t);
     }
-    for (program.uses) |module| {
-        if (std.mem.eql(u8, module, "screen")) self.uses_screen = true;
-        if (std.mem.eql(u8, module, "clock")) self.uses_clock = true;
+    for (program.uses) |module| try self.used.put(self.arena, module, {});
+
+    // Fixed values first, so limits can be written with them.
+    for (program.consts) |k| {
+        try self.declareGlobal(k.name, k.line);
+        const t: ?*Type = if (k.type) |ref| try self.lookupType(ref) else null;
+        var value: *const ast.Expr = k.value;
+        if (try self.constant(k.value)) |n| {
+            const made = try self.arena.create(ast.Expr);
+            if (n < 0) {
+                const positive = try self.arena.create(ast.Expr);
+                positive.* = .{ .line = k.line, .data = .{ .number = @intCast(-n) } };
+                made.* = .{ .line = k.line, .data = .{ .unary = .{ .op = .neg, .value = positive } } };
+            } else made.* = .{ .line = k.line, .data = .{ .number = @intCast(n) } };
+            value = made;
+            if (t) |want| {
+                if (want.isInt()) {
+                    if (n < want.low or n > want.high) return self.d.fail(k.line, "{d} does not fit in `{s}`", .{ n, want.name });
+                } else if (want.tag != .real) return self.d.fail(k.line, "a number is not a `{s}`", .{want.name});
+            }
+        } else {
+            const ok = switch (k.value.data) {
+                .real => t == null or t.?.tag == .real,
+                .truth => t == null or t.? == &types.truth,
+                .text => |parts| (t == null or t.? == &types.text) and for (parts) |part| {
+                    if (part != .bytes) break false;
+                } else true,
+                .unary => |u| u.op == .neg and u.value.data == .real and (t == null or t.?.tag == .real),
+                else => false,
+            };
+            if (!ok) return self.d.fail(k.line, "`{s}` must be a number, a text without braces, `yes` or `no`, of the kind it states", .{k.name});
+        }
+        try self.consts.put(self.arena, k.name, .{ .value = value, .type = t });
     }
 
     for (program.kinds) |k| {
@@ -121,6 +152,7 @@ pub fn declare(self: *Checker, program: ast.Program) Error!void {
     for (program.choices) |c| try self.layout(self.types_by_name.get(c.name).?, 0);
     self.laid_out = true;
     for (self.rows.items) |t| try self.layout(t, 0);
+    for (self.maybes.items) |t| try self.layout(t, 0);
 
     for (program.tasks, 0..) |node, i| {
         try self.declareGlobal(node.name, node.line);
@@ -144,7 +176,7 @@ pub fn declare(self: *Checker, program: ast.Program) Error!void {
         for (node.params, params) |p, *out| {
             const t = try self.lookupType(p.type);
             const ok = switch (p.mode) {
-                .read => (t.tag == .int) or t.tag == .truth or t.tag == .text,
+                .read => t.tag == .int or t.tag == .real or t.tag == .truth or t.tag == .text,
                 .change => t.tag == .int or plain64(t),
                 .take => false,
             };
@@ -153,7 +185,7 @@ pub fn declare(self: *Checker, program: ast.Program) Error!void {
         }
         const gives = if (node.gives) |g| try self.lookupType(g) else null;
         if (gives) |g| {
-            if (!(g.tag == .int or g.tag == .truth or g.tag == .text))
+            if (!(g.tag == .int or g.tag == .real or g.tag == .truth or g.tag == .text))
                 return self.d.fail(node.line, "a foreign task gives back a plain number, `truth` or `text`", .{});
         }
         info.* = .{ .node = node, .params = params, .gives = gives };
@@ -216,3 +248,27 @@ pub fn layout(self: *Checker, t: *Type, depth: u32) Error!void {
     t.layout = .done;
 }
 
+
+/// `maybe K` is a choice of `none` or `some[value]` that the compiler declares itself.
+pub fn maybeType(self: *Checker, elem: *Type, line: u32) Error!*Type {
+    for (self.maybes.items) |t| {
+        if (t.some == elem) return t;
+    }
+    const t = try self.arena.create(Type);
+    const variants = try self.arena.alloc(types.Variant, 2);
+    const fields = try self.arena.alloc(types.Field, 1);
+    fields[0] = .{ .name = "value", .type = elem, .offset = 0 };
+    variants[0] = .{ .name = "none", .fields = &.{} };
+    variants[1] = .{ .name = "some", .fields = fields };
+    t.* = .{
+        .tag = .choice,
+        .name = try std.fmt.allocPrint(self.arena, "maybe {s}", .{elem.name}),
+        .line = line,
+        .some = elem,
+        .variants = variants,
+        .layout = .waiting,
+    };
+    try self.maybes.append(self.arena, t);
+    if (self.laid_out) try self.layout(t, 0);
+    return t;
+}

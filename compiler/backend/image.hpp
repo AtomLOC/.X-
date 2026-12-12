@@ -28,6 +28,11 @@ enum Import {
     kStackLimits,
     kHeapCreate,
     kHeapDestroy,
+    kReadConsoleW,
+    kGetCommandLineW,
+    kWideCharToMultiByte,
+    kLocalFree,
+    kQueryPerformanceCounter,
     kImportCount,
 };
 

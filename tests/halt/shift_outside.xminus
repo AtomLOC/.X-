@@ -1,0 +1,9 @@
+\\ ! halt: shift_outside.xminus:8: the shift is outside the number
+\\ exit 70
+use screen
+use bits
+task main
+    64 -> new far
+    1 -> new one
+    screen.say["{bits.left[one, far]}"]
+/task

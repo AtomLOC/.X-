@@ -1,0 +1,21 @@
+record Stats
+    total ~ real
+    count ~ whole
+/record
+
+public task average[a ~ real, b ~ real] gives real
+    give (a + b) / 2.0
+/task
+
+public task mixed[a ~ whole, b ~ real, c ~ whole32, d ~ real32, e ~ real, f ~ real32] gives real
+    give real[a] + b * 10.0 + real[c] * 100.0 + real[d] * 1000.0 + e * 10000.0 + real[f] * 100000.0
+/task
+
+public task half[x ~ real32] gives real32
+    give x / 2.0
+/task
+
+public task add_to[change s ~ Stats, x ~ real]
+    s.total + x -> s.total
+    s.count + 1 -> s.count
+/task

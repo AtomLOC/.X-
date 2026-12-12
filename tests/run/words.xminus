@@ -1,0 +1,145 @@
+\\ Text tools, bits, constants and random numbers.
+\\ > size 5 first h last o
+\\ > héllo has 5: é and 中文 has 2: 文
+\\ > slice ell [] o
+\\ > found 6 missing none empty 0
+\\ > HELLO, WORLD hello, world
+\\ > order yes yes no yes
+\\ > whole 42 -9223372036854775808 none none none none
+\\ > real 2.5 -1000.0 none none none
+\\ > code 65 20013 none
+\\ > letter A 中 none none
+\\ > bits 8 14 6 -13 40 3 -2 4294967295
+\\ > limit 100 hello there 0.5 yes
+\\ > spread ok
+\\ > same ok
+use screen
+use bits
+use math
+
+100 -> new limit
+"hello there" -> new greeting
+0.5 -> new half
+yes -> new enabled
+250 -> new byte_top ~ natural8
+
+kind Score = whole 0..limit
+
+task count_vowels[line ~ text] gives whole
+    0 -> flex n
+    each i in 0 upto line.size
+        line#i -> new letter
+        when letter is "a" or letter is "e" or letter is "o"
+            n + 1 -> n
+        /when
+    /each
+    give n
+/task
+
+task main
+    "hello" -> new h
+    screen.say["size {h.size} first {h#0} last {h#(h.size - 1)}"]
+    "héllo" -> new accent
+    "中文" -> new han
+    screen.say["{accent} has {accent.size}: {accent#1} and {han} has {han.size}: {han#1}"]
+    screen.say["slice {text.slice[h, 1, 3]} [{text.slice[h, 5, 0]}] {text.slice[h, 4, 1]}"]
+    "hello world" -> new both
+    attempt text.find[both, "world"] -> new at
+        attempt text.find[both, "xyz"] -> new other
+            screen.say["wrong {other}"]
+        failed
+            attempt text.find[both, ""] -> new start
+                screen.say["found {at} missing none empty {start}"]
+            failed
+            /attempt
+        /attempt
+    failed
+    /attempt
+    "Hello, World" -> new mixed
+    screen.say["{text.upper[mixed]} {text.lower[mixed]}"]
+    "apple" < "banana" -> new one
+    "app" < "apple" -> new two
+    "zoo" < "apple" -> new three
+    "é" > "z" -> new four
+    screen.say["order {one} {two} {three} {four}"]
+
+    number["42"] -> new w0
+    number["-9223372036854775808"] -> new w1
+    number["9223372036854775808"] -> new w2
+    number["12a"] -> new w3
+    number["-"] -> new w4
+    number[""] -> new w5
+    screen.say["whole {w0} {w1} {w2} {w3} {w4} {w5}"]
+    decimal["2.5"] -> new r0
+    decimal["-1e3"] -> new r1
+    decimal["inf"] -> new r2
+    decimal["1."] -> new r3
+    decimal[" 2"] -> new r4
+    screen.say["real {r0} {r1} {r2} {r3} {r4}"]
+    code["A"] -> new c0
+    code["中"] -> new c1
+    code[""] -> new c2
+    screen.say["code {c0} {c1} {c2}"]
+    glyph[65] -> new g0
+    glyph[20013] -> new g1
+    glyph[55296] -> new g2
+    glyph[-1] -> new g3
+    screen.say["letter {g0} {g1} {g2} {g3}"]
+
+    12 -> new a
+    screen.say["bits {bits.and[a, 10]} {bits.or[a, 10]} {bits.xor[a, 10]} {bits.not[a]} {bits.left[5, 3]} {bits.right[a, 2]} {bits.right[-8, 2]} {bits.not[natural32[0]]}"]
+    limit -> new mine ~ Score
+    screen.say["limit {mine} {greeting} {half} {enabled}"]
+    need byte_top + 5 is 255
+    need count_vowels[greeting] is 4
+
+    math.seed[7]
+    row[6] of whole[0] -> flex seen
+    each i in 1 thru 600
+        math.random[0, 5] -> new roll
+        seen#roll + 1 -> seen#roll
+    /each
+    each i in 0 upto 6
+        need seen#i > 50
+    /each
+    screen.say["spread ok"]
+    math.seed[1234]
+    math.random[1, 1000000] -> new first
+    math.seed[1234]
+    need math.random[1, 1000000] is first
+    need math.random[9, 9] is 9
+    screen.say["same ok"]
+/task
+
+\\ A `maybe` as text is `some[...]` or `none`, so these unwrap it for printing.
+task number[t ~ text] gives text
+    attempt text.whole[t] -> new n
+        give "{n}"
+    failed
+        give "none"
+    /attempt
+/task
+
+task decimal[t ~ text] gives text
+    attempt text.real[t] -> new n
+        give "{n}"
+    failed
+        give "none"
+    /attempt
+/task
+
+task code[t ~ text] gives text
+    attempt text.code[t] -> new n
+        give "{n}"
+    failed
+        give "none"
+    /attempt
+/task
+
+task glyph[n ~ whole] gives text
+    attempt text.letter[n] -> new s
+        give s
+    failed
+        give "none"
+    /attempt
+/task

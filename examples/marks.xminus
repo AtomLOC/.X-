@@ -1,0 +1,74 @@
+\\ Reads marks, one a line, and sums them up. Uses decimals, typed input,
+\\ constants and `maybe`.
+\\ < 71.5
+\\ < 88
+\\ < oops
+\\ < 120
+\\ < 64.25
+\\ > not a mark: oops
+\\ > not a mark: 120
+\\ > 3 marks, average 74.58333333333333, best 88.0
+\\ > grade B
+use screen
+use math
+
+100.0 -> new top_mark
+
+record Tally
+    count ~ whole
+    total ~ real
+    best ~ maybe real
+/record
+
+task read_mark[line ~ text] gives maybe real
+    attempt text.real[line] -> new mark
+        when mark >= 0.0 and mark <= top_mark
+            give some[mark]
+        /when
+    failed
+    /attempt
+    give none
+/task
+
+task add[change tally ~ Tally, mark ~ real]
+    tally.count + 1 -> tally.count
+    tally.total + mark -> tally.total
+    choose tally.best
+        on some[best]
+            some[math.max[best, mark]] -> tally.best
+        on none
+            some[mark] -> tally.best
+    /choose
+/task
+
+task grade[average ~ real] gives text
+    when average >= 80.0
+        give "A"
+    orwhen average >= 65.0
+        give "B"
+    /when
+    give "C"
+/task
+
+task main
+    Tally[count = 0, total = 0.0, best = none] -> flex tally
+    forever
+        attempt screen.read[] -> new line
+            attempt read_mark[line] -> new mark
+                add[change tally, mark]
+            failed
+                screen.say["not a mark: {line}"]
+            /attempt
+        failed
+            stop
+        /attempt
+    /forever
+    attempt tally.best -> new best
+        tally.total / real[tally.count] -> new average
+        screen.say["{tally.count} marks, average {average}, best {best}"]
+        grade[average] -> new letter
+        screen.say["grade {letter}"]
+    failed
+        screen.say["no marks given"]
+    /attempt
+/task

@@ -1,0 +1,5 @@
+\\ ! work on whole numbers
+task main
+    5.0 -> new a
+    a mod 2.0 -> new b
+/task

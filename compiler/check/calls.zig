@@ -34,7 +34,8 @@ const Callee = union(enum) {
     convert: *Type,
     record: *Type,
     variant: struct { type: *Type, name: []const u8 },
-    builtin: *const Builtin,
+    library: struct { name: []const u8, task: []const u8 },
+    some,
     foreign: *ForeignInfo,
 };
 
@@ -45,23 +46,24 @@ pub fn callee(self: *Checker, target: *const ast.Expr) Error!Callee {
                 if (self.tasks.get(name)) |t| return .{ .task = t };
                 if (self.foreign.get(name)) |t| return .{ .foreign = t };
                 if (self.types_by_name.get(name)) |t| {
-                    if (t.isInt()) return .{ .convert = t };
+                    if (t.isInt() or t.tag == .real) return .{ .convert = t };
                     if (t.tag == .record) return .{ .record = t };
                     return self.d.fail(target.line, "`{s}` cannot be made with `[...]`", .{name});
                 }
+                if (std.mem.eql(u8, name, "some")) return .some;
             }
             return self.d.fail(target.line, "there is no task called `{s}`", .{name});
         },
         .field => |f| {
             if (f.base.data == .name and self.find(f.base.data.name) == null) {
                 const base = f.base.data.name;
-                if (std.mem.eql(u8, base, "screen") or std.mem.eql(u8, base, "clock")) {
-                    const used = if (std.mem.eql(u8, base, "screen")) self.uses_screen else self.uses_clock;
-                    if (!used) return self.d.fail(target.line, "write `use {s}` at the top of the file", .{base});
-                    for (&builtins) |*b| {
-                        if (std.mem.eql(u8, base, b.library) and std.mem.eql(u8, f.name, b.name)) return .{ .builtin = b };
-                    }
-                    return self.d.fail(target.line, "`{s}` has no task called `{s}` yet", .{ base, f.name });
+                // The tasks of `text` need no `use`: it is the kind's own name.
+                if (std.mem.eql(u8, base, "text")) return .{ .library = .{ .name = base, .task = f.name } };
+                const libraries = [_][]const u8{ "screen", "clock", "math", "bits", "program" };
+                for (libraries) |known| {
+                    if (!std.mem.eql(u8, base, known)) continue;
+                    if (!self.used.contains(base)) return self.d.fail(target.line, "write `use {s}` at the top of the file", .{base});
+                    return .{ .library = .{ .name = base, .task = f.name } };
                 }
                 if (self.types_by_name.get(base)) |t| return .{ .variant = .{ .type = t, .name = f.name } };
             }
@@ -78,10 +80,9 @@ pub fn callValue(self: *Checker, e: *const ast.Expr) Error!Value {
         .convert => |t| return self.convert(t, c.args, e.line),
         .record => |t| return self.recordValue(t, c.args, e.line),
         .variant => |v| return self.variant(v.type, v.name, c.args, e.line),
-        .builtin => |b| {
-            if (b.gives == null) return self.d.fail(e.line, "`{s}.{s}` gives nothing back", .{ b.library, b.name });
-            return (try self.libraryCall(b, c.args, e.line)).?;
-        },
+        .library => |l| return (try self.libraryTask(l.name, l.task, c.args, e.line)) orelse
+            self.d.fail(e.line, "`{s}.{s}` gives nothing back", .{ l.name, l.task }),
+        .some => return self.d.fail(e.line, "`some[...]` takes one value", .{}),
         .foreign => |t| return (try self.callForeign(t, c.args, e.line)) orelse
             self.d.fail(e.line, "`{s}` gives nothing back", .{t.node.name}),
         .task => |t| {
@@ -93,21 +94,6 @@ pub fn callValue(self: *Checker, e: *const ast.Expr) Error!Value {
             return out;
         },
     }
-}
-
-pub fn libraryCall(self: *Checker, b: *const Builtin, args: []const ast.Arg, line: u32) Error!?Value {
-    const wanted: usize = if (b.takes == null) 0 else 1;
-    if (args.len != wanted or (wanted == 1 and (args[0].name != null or args[0].mode != .read)))
-        return self.d.fail(line, "`{s}.{s}` takes {d} value(s)", .{ b.library, b.name, wanted });
-    var a: i32 = 0;
-    if (b.takes) |t| a = idx((try self.value(args[0].value, t, .borrow)).slot);
-    const gives = b.gives orelse {
-        try self.emit(.{ .op = b.op, .a = a });
-        return null;
-    };
-    const out = try self.temp(gives);
-    try self.emit(.{ .op = b.op, .dst = idx(out.slot), .a = a });
-    return out;
 }
 
 pub fn recordValue(self: *Checker, t: *Type, args: []const ast.Arg, line: u32) Error!Value {

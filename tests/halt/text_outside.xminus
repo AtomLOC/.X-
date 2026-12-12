@@ -1,0 +1,7 @@
+\\ ! halt: text_outside.xminus:6: outside the text
+\\ exit 70
+use screen
+task main
+    "abc" -> new t
+    screen.say[t#3]
+/task

@@ -56,12 +56,12 @@ pub fn addLocal(self: *Checker, name: []const u8, t: *Type, how: How, line: u32)
         if (std.ascii.eqlIgnoreCase(local.name, name))
             return self.d.fail(line, "`{s}` and `{s}` differ only by case", .{ name, local.name });
     }
-    if (self.tasks.contains(name) or self.types_by_name.contains(name) or self.foreign.contains(name))
-        return self.d.fail(line, "`{s}` is already the name of a task or kind", .{name});
-    if (self.uses_screen and std.mem.eql(u8, name, "screen"))
-        return self.d.fail(line, "`screen` is the name of a library", .{});
-    if (self.uses_clock and std.mem.eql(u8, name, "clock"))
-        return self.d.fail(line, "`clock` is the name of a library", .{});
+    if (self.tasks.contains(name) or self.types_by_name.contains(name) or self.foreign.contains(name) or self.consts.contains(name))
+        return self.d.fail(line, "`{s}` is already the name of a task, kind or fixed value", .{name});
+    if (self.used.contains(name))
+        return self.d.fail(line, "`{s}` is the name of a library", .{name});
+    if (std.mem.eql(u8, name, "some"))
+        return self.d.fail(line, "`some` makes a `maybe`, so it cannot name a value", .{});
     const slot = try self.slots(t.words);
     try self.f.locals.append(self.arena, .{ .name = name, .type = t, .slot = slot, .how = how });
     return @intCast(self.f.locals.items.len - 1);
@@ -95,6 +95,8 @@ pub fn place(self: *Checker, e: *const ast.Expr) Error!?Place {
         },
         .index => |x| {
             const base = try self.place(x.base) orelse return null;
+            // An item of a text is made when read; it is not stored anywhere.
+            if (base.type.tag == .text) return null;
             return try self.item(base, x.at, e.line);
         },
         else => return null,
@@ -204,6 +206,15 @@ pub fn transfer(self: *Checker, dst: u32, v: Value) Error!void {
 pub fn constant(self: *Checker, e: *const ast.Expr) Error!?i128 {
     switch (e.data) {
         .number => |n| return n,
+        // A fixed whole number used by name.
+        .name => |name| {
+            if (self.find(name) != null) return null;
+            const k = self.consts.get(name) orelse return null;
+            return switch (k.value.data) {
+                .real, .text, .truth => null,
+                else => try self.constant(k.value),
+            };
+        },
         .unary => |u| {
             if (u.op != .neg) return null;
             const v = try self.constant(u.value) orelse return null;
@@ -258,7 +269,30 @@ pub fn convert(self: *Checker, target: *Type, args: []const ast.Arg, line: u32) 
     if (args.len != 1 or args[0].name != null or args[0].mode != .read)
         return self.d.fail(line, "`{s}[...]` takes one value", .{target.name});
     if (try self.constant(args[0].value)) |n| return self.number(n, target, line);
-    const v = try self.value(args[0].value, null, .borrow);
+    const v = try self.value(args[0].value, if (args[0].value.data == .real and target.tag == .real) target else null, .borrow);
+    if (target.tag == .real) {
+        if (v.type.tag != .real and !v.type.isInt()) return self.d.fail(line, "`{s}` cannot be made from `{s}`", .{ target.name, v.type.name });
+        const out = try self.temp(target);
+        if (v.type.tag == .real and !(target.bits == 32 and v.type.bits == 64)) {
+            try self.copyWords(out.slot, v.slot, 1);
+            return out;
+        }
+        const how: ir.RealOp = if (v.type.tag == .real) .single else if (v.type.plain().signed) .from_whole else .from_natural;
+        try self.emit(.{ .op = .real, .sub = @backingInt(how), .width = target.bits, .dst = idx(out.slot), .a = idx(v.slot), .b = -1, .line = line });
+        return out;
+    }
+    if (v.type.tag == .real) {
+        // The fraction is dropped; a number that does not fit is a halt.
+        const out = try self.temp(target);
+        const signed = target.plain().signed;
+        const how: ir.RealOp = if (signed) .to_whole else .to_natural;
+        try self.emit(.{ .op = .real, .sub = @backingInt(how), .width = 64, .dst = idx(out.slot), .a = idx(v.slot), .b = -1, .line = line });
+        const full_low: i128 = if (signed) types.whole.low else 0;
+        const full_high: i128 = if (signed) types.whole.high else types.natural.high;
+        if (target.low > full_low or target.high < full_high)
+            try self.emit(.{ .op = .range, .a = idx(out.slot), .imm = bits(target.low), .imm2 = bits(target.high), .sign = @intFromBool(signed), .line = line });
+        return out;
+    }
     if (!v.type.isInt()) return self.d.fail(line, "`{s}` cannot be made from `{s}`", .{ target.name, v.type.name });
     const out = try self.temp(target);
     try self.copyWords(out.slot, v.slot, 1);
@@ -272,6 +306,12 @@ pub fn convert(self: *Checker, target: *Type, args: []const ast.Arg, line: u32) 
 }
 
 pub fn number(self: *Checker, n: i128, t: *Type, line: u32) Error!Value {
+    if (t.tag == .real) {
+        const v = try self.temp(t);
+        const x: f64 = if (t.bits == 32) @as(f32, @floatFromInt(n)) else @floatFromInt(n);
+        try self.setConst(v.slot, @bitCast(x));
+        return v;
+    }
     if (!t.isInt()) return self.d.fail(line, "a number is not a `{s}`", .{t.name});
     if (n < t.low or n > t.high) return self.d.fail(line, "{d} does not fit in `{s}` ({d}..{d})", .{ n, t.name, t.low, t.high });
     const v = try self.temp(t);

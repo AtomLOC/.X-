@@ -29,7 +29,7 @@ const rootName = Checker.rootName;
 /// Whether a value is only 64-bit numbers, laid out as other languages lay them out.
 pub fn plain64(t: *Type) bool {
     return switch (t.tag) {
-        .int => t.bits == 64,
+        .int, .real => t.bits == 64,
         .record => for (t.fields) |field| {
             if (!plain64(field.type)) break false;
         } else true,
@@ -102,6 +102,10 @@ pub fn callForeign(self: *Checker, t: *ForeignInfo, args: []const ast.Arg, line:
         }
         const v = try self.value(arg.value, param.type, .borrow);
         out.* = v.slot;
+        if (param.type.tag == .real and param.type.bits == 32) {
+            out.* = try self.slots(1);
+            try self.emit(.{ .op = .real, .sub = @backingInt(ir.RealOp.to_bits32), .width = 32, .dst = idx(out.*), .a = idx(v.slot), .b = -1 });
+        }
         if (param.type.tag == .text) {
             const copy = try self.temp(&types.text);
             try self.emit(.{ .op = .cstring, .dst = idx(copy.slot), .a = idx(v.slot) });
@@ -124,7 +128,8 @@ pub fn callForeign(self: *Checker, t: *ForeignInfo, args: []const ast.Arg, line:
     };
     for (passed, 0..) |slot, i| try self.emit(.{ .op = .arg, .a = idx(slot), .imm = @intCast(i) });
     const raw = try self.slots(1);
-    try self.emit(.{ .op = .ffi, .dst = idx(raw), .imm = import });
+    const real_result = if (t.gives) |g| g.tag == .real else false;
+    try self.emit(.{ .op = .ffi, .sub = @intFromBool(real_result), .dst = idx(raw), .imm = import });
 
     // A narrow number written by the callee leaves the rest of its slot stale.
     for (t.params, passed) |param, pointer| {
@@ -140,6 +145,11 @@ pub fn callForeign(self: *Checker, t: *ForeignInfo, args: []const ast.Arg, line:
     const out = try self.temp(gives);
     if (gives.tag == .text) {
         try self.emit(.{ .op = .from_c, .dst = idx(out.slot), .a = idx(raw) });
+    } else if (gives.tag == .real) {
+        if (gives.bits == 32) {
+            try self.emit(.{ .op = .real, .sub = @backingInt(ir.RealOp.from_bits32), .width = 32, .dst = idx(out.slot), .a = idx(raw), .b = -1 });
+        } else try self.copyWords(out.slot, raw, 1);
+        try self.emit(.{ .op = .real, .sub = @backingInt(ir.RealOp.check), .width = gives.bits, .dst = idx(out.slot), .a = idx(out.slot), .b = -1, .line = line });
     } else {
         try self.extended(out.slot, raw, gives);
     }
@@ -152,6 +162,7 @@ pub fn crossing(t: *Type, mode: ast.Mode) ?ir.Param {
     if (mode == .change) return if (plain64(t)) .{ .kind = .reference } else null;
     return switch (t.tag) {
         .int => .{ .kind = .number, .width = t.bits, .sign = @intFromBool(t.signed) },
+        .real => .{ .kind = .real, .width = t.bits },
         .limited => .{ .kind = .number, .width = t.bits, .sign = @intFromBool(t.signed), .limited = 1, .low = @truncate(t.low), .high = @truncate(t.high) },
         .truth => .{ .kind = .truth },
         .text => .{ .kind = .text },
