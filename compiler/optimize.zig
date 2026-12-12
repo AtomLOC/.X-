@@ -14,6 +14,11 @@ const lasting = [_]i8{ 3, 6, 7, 12, 13, 14, 15 }; // rbx rsi rdi r12..r15
 /// Registers a call destroys; only for values that do not live across one.
 const passing = [_]i8{ 8, 9, 10, 11 };
 
+/// Decimal registers are numbered from 16, so 16 + n means xmm n. The same two
+/// groups as above; xmm0 and xmm1 are left to the backend to work in.
+const lasting_decimal = [_]i8{ 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 };
+const passing_decimal = [_]i8{ 18, 19, 20, 21 };
+
 pub const in_memory: i8 = -1;
 pub const unused: i8 = -2;
 
@@ -441,6 +446,54 @@ fn widen(r: *Range, at: u32) void {
     r.to = @max(r.to, at);
 }
 
+const Want = struct { decimal: u64 = 0, other: u64 = 0 };
+
+/// Count which kind of register each operand of an instruction would rather be
+/// in. Copies and constants go either way. A wrong guess costs a move, no more.
+fn wanted(in: ir.Inst, weight: u64, live: Liveness, wants: []Want) void {
+    const Side = enum { decimal, other, either };
+    var sides: [2]Side = .{ .other, .other };
+    var result: Side = .other;
+    switch (in.op) {
+        .copy, .const_ => {
+            sides = .{ .either, .either };
+            result = .either;
+        },
+        .fcmp => sides = .{ .decimal, .decimal },
+        .real => {
+            const how: ir.RealOp = @enumFromInt(in.sub);
+            sides = .{ switch (how) {
+                .from_whole, .from_natural, .from_bits32 => .other,
+                else => .decimal,
+            }, .decimal };
+            result = switch (how) {
+                .to_whole, .to_natural, .to_bits32 => .other,
+                else => .decimal,
+            };
+        },
+        else => {},
+    }
+    const u = uses(in);
+    for (u.slice(), 0..) |s, n| {
+        const k = live.index[s];
+        if (k == Liveness.none) continue;
+        switch (sides[n]) {
+            .decimal => wants[k].decimal +|= weight,
+            .other => wants[k].other +|= weight,
+            .either => {},
+        }
+    }
+    if (def(in)) |s| {
+        const k = live.index[s];
+        if (k == Liveness.none) return;
+        switch (result) {
+            .decimal => wants[k].decimal +|= weight,
+            .other => wants[k].other +|= weight,
+            .either => {},
+        }
+    }
+}
+
 /// Give registers to the slots used most, counting uses inside loops for more.
 fn allocate(arena: std.mem.Allocator, code: []const ir.Inst, live: Liveness, nparams: u32, regs: []i8) !void {
     const empty: Range = .{ .from = std.math.maxInt(u32), .to = 0 };
@@ -461,6 +514,9 @@ fn allocate(arena: std.mem.Allocator, code: []const ir.Inst, live: Liveness, npa
         }
     }
 
+    const wants = try arena.alloc(Want, live.values.len);
+    @memset(wants, .{});
+
     var call_at: std.ArrayList(u32) = .empty;
     var level: i32 = 0;
     for (code, 0..) |in, i| {
@@ -469,6 +525,7 @@ fn allocate(arena: std.mem.Allocator, code: []const ir.Inst, live: Liveness, npa
         const shift: u6 = @intCast(3 * @min(level, 6));
         const weight = @as(u64, 1) << shift;
         if (calls(in.op)) try call_at.append(arena, here);
+        wanted(in, weight, live, wants);
         const u = uses(in);
         for (u.slice()) |s| {
             const k = live.index[s];
@@ -496,12 +553,16 @@ fn allocate(arena: std.mem.Allocator, code: []const ir.Inst, live: Liveness, npa
     }
 
     std.mem.sort(Value, values, {}, busier);
-    var held: [16]std.ArrayList(Range) = @splat(.empty);
+    var held: [32]std.ArrayList(Range) = @splat(.empty);
     for (values) |v| {
         const across = for (call_at.items) |at| {
             if (at > v.range.from and at < v.range.to) break true;
         } else false;
-        const choices: []const i8 = if (across) &lasting else &(passing ++ lasting);
+        const want = wants[live.index[v.slot]];
+        const choices: []const i8 = if (want.decimal > want.other)
+            (if (across) &lasting_decimal else &(passing_decimal ++ lasting_decimal))
+        else
+            (if (across) &lasting else &(passing ++ lasting));
         regs[v.slot] = in_memory;
         for (choices) |r| {
             const list = &held[@intCast(r)];

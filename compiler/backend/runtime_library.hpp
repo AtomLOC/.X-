@@ -866,27 +866,40 @@
 
     // ───────────────────────── decimals and bits ─────────────────────────
 
+    // Addition and the like stay in decimal registers, where the work is done.
+    void real_arithmetic(const XInst& in) {
+        if (in.sub == R_DIV) {
+            get(RAX, in.b);
+            a.rr(0x03, RAX, RAX);  // drops the sign of zero
+            a.jcc(E, stub(in.line, "division by zero"));
+        }
+        // Work in the destination's own register unless that would lose `b`.
+        int w = xmm_of(in.dst);
+        if (w < 0 || w == xmm_of(in.b)) w = 0;
+        load_decimal(w, in.a);
+        const uint8_t op = in.sub == R_ADD ? 0x58 : in.sub == R_SUB ? 0x5C : in.sub == R_MUL ? 0x59 : 0x5E;
+        a.sse(0xF2, op, w, in_decimal(in.b, 1));
+        if (in.width == 32) {
+            a.sse(0xF2, 0x5A, w, w);
+            a.sse(0xF3, 0x5A, w, w);
+        }
+        a.sse(0x66, 0x7E, w, RAX, true);  // movq rax, w
+        a.rr(0x03, RAX, RAX);
+        a.mov_imm(RCX, static_cast<int64_t>(0xFFE0000000000000ull));
+        a.rr(0x3B, RAX, RCX);
+        a.jcc(AE, stub(in.line, "number overflow"));
+        store_decimal(in.dst, w);
+    }
+
     bool real_instruction(const XInst& in) {
         const bool single = in.width == 32;
         const uint64_t two63 = 0x43E0000000000000ull;
+        if (in.sub == R_ADD || in.sub == R_SUB || in.sub == R_MUL || in.sub == R_DIV) {
+            real_arithmetic(in);
+            return true;
+        }
         get(RAX, in.a);
         switch (in.sub) {
-            case R_ADD: case R_SUB: case R_MUL: case R_DIV: {
-                get(RCX, in.b);
-                if (in.sub == R_DIV) {
-                    a.mov(RDX, RCX);
-                    a.bytes({0x48, 0xD1, 0xE2});  // shl rdx, 1: drops the sign of zero
-                    a.jcc(E, stub(in.line, "division by zero"));
-                }
-                xmm0_from(RAX);
-                xmm1_from(RCX);
-                const uint8_t op = in.sub == R_ADD ? 0x58 : in.sub == R_SUB ? 0x5C : in.sub == R_MUL ? 0x59 : 0x5E;
-                a.bytes({0xF2, 0x0F, op, 0xC1});
-                if (single) round_to_single();
-                rax_from_xmm0();
-                unless_finite(stub(in.line, "number overflow"));
-                break;
-            }
             case R_NEG:
                 a.bytes({0x48, 0x0F, 0xBA, 0xF8, 63});  // btc rax, 63
                 break;

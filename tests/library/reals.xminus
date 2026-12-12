@@ -19,3 +19,20 @@ public task add_to[change s ~ Stats, x ~ real]
     s.total + x -> s.total
     s.count + 1 -> s.count
 /task
+
+\\ Uses many decimal registers, then perhaps halts while they are in use.
+public task churn[x ~ real, stop_it ~ whole] gives real
+    x + 1.0 -> new a
+    x + 2.0 -> new b
+    x + 3.0 -> new c
+    x + 4.0 -> new d
+    x + 5.0 -> new e
+    x + 6.0 -> new f
+    x + 7.0 -> new g
+    idle[]
+    need stop_it is 0
+    give a + b + c + d + e + f + g
+/task
+
+task idle
+/task
