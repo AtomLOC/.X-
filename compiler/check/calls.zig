@@ -29,8 +29,17 @@ const crossing = Checker.crossing;
 
 // ───────────────────────── calls and construction ─────────────────────────
 
+/// A task and what is passed to it; a call written `value.task[...]` has the
+/// value put in front.
+const Bound = struct {
+    info: *TaskInfo,
+    args: []const ast.Arg,
+    /// The value holding the task, when the call is through one.
+    through: ?*const ast.Expr = null,
+};
+
 const Callee = union(enum) {
-    task: *TaskInfo,
+    task: Bound,
     convert: *Type,
     record: *Type,
     variant: struct { type: *Type, name: []const u8 },
@@ -64,8 +73,39 @@ pub fn staticType(self: *Checker, e: *const ast.Expr) ?*Type {
                 else => null,
             };
         },
+        .call => |c| {
+            if (c.target.data != .name or self.find(c.target.data.name) != null) return null;
+            const name = c.target.data.name;
+            if (self.tasks.get(self.global(name) catch return null)) |info| return info.gives;
+            const t = (self.typeNamed(name) catch return null) orelse return null;
+            return t;
+        },
+        .unary => |u| return if (u.op == .copy or u.op == .move) self.staticType(u.value) else null,
         else => return null,
     }
+}
+
+/// The task called `name` inside the record that `e` is, if there is one.
+fn inRecord(self: *Checker, e: *const ast.Expr, name: []const u8, line: u32) Error!?*TaskInfo {
+    const t = self.staticType(e) orelse return null;
+    if (t.tag != .record) return null;
+    const full = try std.fmt.allocPrint(self.arena, "{s}.{s}", .{ t.name, name });
+    const info = self.tasks.get(full) orelse return null;
+    if (!std.mem.eql(u8, info.module, self.module) and !self.public_names.contains(full))
+        return self.d.fail(line, "`{s}` is not `public` in `{s}`", .{ name, t.name });
+    return info;
+}
+
+fn onValue(self: *Checker, info: *TaskInfo, base: *const ast.Expr, args: []const ast.Arg) Error!Callee {
+    const all = try self.arena.alloc(ast.Arg, args.len + 1);
+    all[0] = .{ .name = null, .mode = info.params[0].mode, .value = @constCast(base) };
+    @memcpy(all[1..], args);
+    return bind(self, info, all, base.line);
+}
+
+/// A generic task is replaced by the copy for the kinds it is given.
+fn bind(self: *Checker, info: *TaskInfo, args: []const ast.Arg, line: u32) Error!Callee {
+    return .{ .task = .{ .info = try self.concrete(info, args, line), .args = args } };
 }
 
 /// A method call. Null when it changes its value and gives nothing back.
@@ -94,18 +134,27 @@ pub fn methodValue(self: *Checker, base: *const ast.Expr, name: []const u8, args
     return try self.lookingMethod(v.type, v.slot, name, values, line);
 }
 
-pub fn callee(self: *Checker, target: *const ast.Expr) Error!Callee {
+/// A call of a task held in a value: `order[a, b]`, `sorter.before[a, b]`.
+fn held(self: *Checker, target: *const ast.Expr, args: []const ast.Arg) ?Callee {
+    const t = self.staticType(target) orelse return null;
+    if (t.tag != .task) return null;
+    return .{ .task = .{ .info = t.shape.?, .args = args, .through = target } };
+}
+
+pub fn callee(self: *Checker, target: *const ast.Expr, args: []const ast.Arg) Error!Callee {
+    if (held(self, target, args)) |found| return found;
     switch (target.data) {
         .name => |name| {
             if (self.find(name) == null) {
-                if (self.tasks.get(name)) |t| return .{ .task = t };
-                if (self.foreign.get(name)) |t| return .{ .foreign = t };
-                if (self.types_by_name.get(name)) |t| {
-                    if (t.isInt() or t.tag == .real) return .{ .convert = t };
-                    if (t.tag == .record) return .{ .record = t };
-                    return self.d.fail(target.line, "`{s}` cannot be made with `[...]`", .{name});
-                }
+                const full = try self.global(name);
+                if (self.tasks.get(full)) |t| return bind(self, t, args, target.line);
+                if (self.foreign.get(full)) |t| return .{ .foreign = t };
+                if (try self.typeNamed(name)) |t| return made(self, t, name, target.line);
                 if (std.mem.eql(u8, name, "some")) return .some;
+                // `draw[thing]` is `thing.draw[]`.
+                if (args.len != 0) {
+                    if (try inRecord(self, args[0].value, name, target.line)) |t| return bind(self, t, args, target.line);
+                }
             }
             return self.d.fail(target.line, "there is no task called `{s}`", .{name});
         },
@@ -120,8 +169,25 @@ pub fn callee(self: *Checker, target: *const ast.Expr) Error!Callee {
                     if (!self.used.contains(base)) return self.d.fail(target.line, "write `use {s}` at the top of the file", .{base});
                     return .{ .library = .{ .name = base, .task = f.name } };
                 }
-                if (self.types_by_name.get(base)) |t| return .{ .variant = .{ .type = t, .name = f.name } };
+                if (try self.member(base, f.name, target.line)) |full| {
+                    if (self.tasks.get(full)) |t| return bind(self, t, args, target.line);
+                    if (self.types_by_name.get(full)) |t| return made(self, t, full, target.line);
+                    return self.d.fail(target.line, "`{s}` cannot be called", .{full});
+                }
+                if (try self.typeNamed(base)) |t| return .{ .variant = .{ .type = t, .name = f.name } };
+                if (self.consts.contains(try self.global(base))) return .{ .method = .{ .base = f.base, .name = f.name } };
                 return self.d.fail(target.line, "there is nothing called `{s}` here", .{base});
+            }
+            // `file.Choice.case`
+            if (f.base.data == .field and f.base.data.field.base.data == .name and self.find(f.base.data.field.base.data.name) == null) {
+                const inner = f.base.data.field;
+                if (try self.member(inner.base.data.name, inner.name, target.line)) |full| {
+                    if (self.types_by_name.get(full)) |t| return .{ .variant = .{ .type = t, .name = f.name } };
+                }
+            }
+            if (try inRecord(self, f.base, f.name, target.line)) |t| return onValue(self, t, f.base, args);
+            if (self.staticType(f.base)) |t| {
+                if (t.tag == .record) return self.d.fail(target.line, "`{s}` has no task called `{s}`", .{ t.name, f.name });
             }
             return .{ .method = .{ .base = f.base, .name = f.name } };
         },
@@ -129,10 +195,17 @@ pub fn callee(self: *Checker, target: *const ast.Expr) Error!Callee {
     }
 }
 
+/// `Kind[...]`: a number turned into another kind, or a record.
+fn made(self: *Checker, t: *Type, name: []const u8, line: u32) Error!Callee {
+    if (t.isInt() or t.tag == .real) return .{ .convert = t };
+    if (t.tag == .record) return .{ .record = t };
+    return self.d.fail(line, "`{s}` cannot be made with `[...]`", .{name});
+}
+
 /// A call used as a value: anything that cannot fail and gives something back.
 pub fn callValue(self: *Checker, e: *const ast.Expr) Error!Value {
     const c = e.data.call;
-    switch (try self.callee(c.target)) {
+    switch (try self.callee(c.target, c.args)) {
         .convert => |t| return self.convert(t, c.args, e.line),
         .record => |t| return self.recordValue(t, c.args, e.line),
         .variant => |v| return self.variant(v.type, v.name, c.args, e.line),
@@ -143,10 +216,11 @@ pub fn callValue(self: *Checker, e: *const ast.Expr) Error!Value {
             self.d.fail(e.line, "`{s}` gives nothing back", .{t.node.name}),
         .method => |m| return (try self.methodValue(m.base, m.name, c.args, e.line)) orelse
             self.d.fail(e.line, "`{s}` gives nothing back", .{m.name}),
-        .task => |t| {
+        .task => |bound| {
+            const t = bound.info;
             if (t.errs != null) return self.d.fail(e.line, "`{s}` can fail; use `check` or `attempt`", .{t.node.name});
             const gives = t.gives orelse return self.d.fail(e.line, "`{s}` gives nothing back", .{t.node.name});
-            const r = try self.invoke(t, c.args, e.line);
+            const r = try self.invoke(bound, e.line);
             const out = try self.temp(gives);
             try self.transfer(out.slot, .{ .slot = r.buffer, .type = gives });
             return out;
@@ -206,7 +280,9 @@ pub fn rootName(e: *const ast.Expr) ?[]const u8 {
 const Invocation = struct { buffer: u32, status: u32 };
 
 /// Pass the arguments and call. The buffer then holds the result or the failure.
-pub fn invoke(self: *Checker, t: *TaskInfo, args: []const ast.Arg, line: u32) Error!Invocation {
+pub fn invoke(self: *Checker, bound: Bound, line: u32) Error!Invocation {
+    const t = bound.info;
+    const args = bound.args;
     if (args.len != t.params.len)
         return self.d.fail(line, "`{s}` takes {d} value(s), not {d}", .{ t.node.name, t.params.len, args.len });
 
@@ -221,6 +297,8 @@ pub fn invoke(self: *Checker, t: *TaskInfo, args: []const ast.Arg, line: u32) Er
                 return self.d.fail(line, "`{s}` is passed twice while one use may change or consume it", .{root});
         }
     }
+
+    const through: ?Value = if (bound.through) |e| try self.value(e, null, .borrow) else null;
 
     const Passed = struct { slot: u32, words: u32, consumed: bool };
     const passed = try self.arena.alloc(Passed, args.len);
@@ -290,7 +368,9 @@ pub fn invoke(self: *Checker, t: *TaskInfo, args: []const ast.Arg, line: u32) Er
     for (passed) |p| {
         if (p.consumed) try self.zeroWords(p.slot, p.words);
     }
-    try self.emit(.{ .op = .call, .dst = idx(status), .imm = t.index });
+    if (through) |v| {
+        try self.emit(.{ .op = .call_ptr, .dst = idx(status), .a = idx(v.slot) });
+    } else try self.emit(.{ .op = .call, .dst = idx(status), .imm = t.index });
     return .{ .buffer = buffer, .status = status };
 }
 
@@ -298,8 +378,9 @@ pub fn invoke(self: *Checker, t: *TaskInfo, args: []const ast.Arg, line: u32) Er
 pub fn failingCall(self: *Checker, e: *const ast.Expr) Error!struct { task: *TaskInfo, call: Invocation } {
     if (e.data == .call) {
         const c = e.data.call;
-        switch (try self.callee(c.target)) {
-            .task => |t| if (t.errs != null) return .{ .task = t, .call = try self.invoke(t, c.args, e.line) },
+        switch (try self.callee(c.target, c.args)) {
+            .task => |bound| if (bound.info.errs != null)
+                return .{ .task = bound.info, .call = try self.invoke(bound, e.line) },
             else => {},
         }
     }

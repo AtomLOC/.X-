@@ -1,0 +1,6 @@
+\\ ! `self` is the value a task inside a record works on
+task look[self]
+/task
+
+task main
+/task

@@ -1,0 +1,4 @@
+\\ ! a host cannot call a generic task
+public task same[a ~ T] gives whole with T that exists
+    give 1
+/task

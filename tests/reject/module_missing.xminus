@@ -1,0 +1,7 @@
+\\ ! there is no library called `nowhere` and no file `nowhere.xminus` here
+use screen
+use nowhere
+
+task main
+    screen.say["x"]
+/task

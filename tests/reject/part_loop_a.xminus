@@ -1,0 +1,4 @@
+use part_loop_b
+public task a[] gives whole
+    give 1
+/task

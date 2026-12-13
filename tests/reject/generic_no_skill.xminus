@@ -1,0 +1,15 @@
+\\ ! needs a `T` that Draws, and `whole` does not
+use screen
+
+skill Draws
+    task draw[self]
+/skill
+
+task show[x ~ T] with T that Draws
+    x.draw[]
+/task
+
+task main
+    1 -> new n
+    show[n]
+/task

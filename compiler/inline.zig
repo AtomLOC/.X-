@@ -115,7 +115,7 @@ fn expand(arena: std.mem.Allocator, f: *ir.Func, bodies: []const Body) !bool {
         const fits = callee != null and callee.?.open and
             out.items.len + callee.?.code.len <= largest_code and nslots + callee.?.nslots <= most_slots;
         if (!fits) {
-            if (in.op == .call or in.op == .lib or in.op == .ffi) pending.clearRetainingCapacity();
+            if (in.op == .call or in.op == .call_ptr or in.op == .lib or in.op == .ffi) pending.clearRetainingCapacity();
             try out.append(arena, in);
             continue;
         }

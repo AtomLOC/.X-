@@ -1,0 +1,10 @@
+\\ ! starts with `self`
+record Box
+    n ~ whole
+
+    task look[]
+    /task
+/record
+
+task main
+/task

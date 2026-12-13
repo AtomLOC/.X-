@@ -1,0 +1,26 @@
+\\ Used by skills.xminus: a skill and a generic task from another file.
+use screen
+
+public skill Draws
+    task draw[self]
+    task size_of[self] gives whole
+/skill
+
+public task show_all[things ~ list of T] with T that Draws
+    each thing in things
+        thing.draw[]
+    /each
+/task
+
+public task largest[items ~ list of T] gives maybe T with T that orders
+    when items.size is 0
+        give none
+    /when
+    copy items#0 -> flex best
+    each item in items
+        when item > best
+            copy item -> best
+        /when
+    /each
+    give some[copy best]
+/task

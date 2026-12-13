@@ -49,7 +49,7 @@ pub fn isLiteral(self: *Checker, e: *const ast.Expr) bool {
             .add, .sub, .mul, .div, .mod => self.isLiteral(b.left) and self.isLiteral(b.right),
             else => false,
         },
-        .name => |name| if (self.find(name) != null) false else if (self.consts.get(name)) |k|
+        .name => |name| if (self.find(name) != null) false else if (self.consts.get(self.global(name) catch return false)) |k|
             k.type == null and k.value.data != .text and k.value.data != .truth
         else
             false,
@@ -57,10 +57,54 @@ pub fn isLiteral(self: *Checker, e: *const ast.Expr) bool {
     };
 }
 
+/// The full name of the fixed value `e` may name: `limit` or `file.limit`.
+fn fixedName(self: *Checker, e: *const ast.Expr) Error!?[]const u8 {
+    if (e.data == .name and self.find(e.data.name) == null) return try self.global(e.data.name);
+    if (e.data == .field) {
+        const f = e.data.field;
+        if (f.base.data == .name and self.find(f.base.data.name) == null and self.modules.contains(f.base.data.name))
+            return try self.member(f.base.data.name, f.name, e.line);
+    }
+    return null;
+}
+
+/// The choice named by `Choice` or `file.Choice`.
+fn choiceNamed(self: *Checker, e: *const ast.Expr) Error!?*Type {
+    if (e.data == .name and self.find(e.data.name) == null) return self.typeNamed(e.data.name);
+    if (try fixedName(self, e)) |full| return self.types_by_name.get(full);
+    return null;
+}
+
+/// Naming a task where a task kind is wanted makes a value that can be called.
+fn taskValue(self: *Checker, e: *const ast.Expr, want: *Type) Error!?Value {
+    const full = if (e.data == .name and self.find(e.data.name) == null)
+        try self.global(e.data.name)
+    else if (try fixedName(self, e)) |found|
+        found
+    else
+        return null;
+    const info = self.tasks.get(full) orelse return null;
+    if (info.generic) return self.d.fail(e.line, "a generic task cannot be held; write one for the kinds wanted", .{});
+    const shape = want.shape.?;
+    var same = info.params.len == shape.params.len and info.gives == shape.gives and info.errs == shape.errs;
+    if (same) {
+        for (info.params, shape.params) |a, b| same = same and a.mode == b.mode and a.type == b.type;
+    }
+    if (!same) return self.d.fail(e.line, "`{s}` does not take and give what `{s}` says", .{ info.node.name, want.name });
+    const out = try self.temp(want);
+    try self.emit(.{ .op = .func_addr, .dst = idx(out.slot), .imm = info.index });
+    return out;
+}
+
 pub fn value(self: *Checker, e: *const ast.Expr, want: ?*Type, use: Use) Error!Value {
+    if (want) |w| {
+        if (w.tag == .task) {
+            if (try taskValue(self, e, w)) |made| return made;
+        }
+    }
     // A fixed value used by name keeps the kind it states.
-    if (e.data == .name and self.find(e.data.name) == null) {
-        if (self.consts.get(e.data.name)) |k| {
+    if (try fixedName(self, e)) |full| {
+        if (self.consts.get(full)) |k| {
             switch (k.value.data) {
                 .real, .text, .truth => return self.fit(try self.value(k.value, k.type orelse want, use), want, e.line),
                 else => if (k.type) |t| return self.fit(try self.number((try self.constant(k.value)).?, t, e.line), want, e.line),
@@ -148,9 +192,7 @@ pub fn value(self: *Checker, e: *const ast.Expr, want: ?*Type, use: Use) Error!V
                 return self.fit(try self.read(p), want, e.line);
             }
             const f = e.data.field;
-            if (f.base.data == .name and self.find(f.base.data.name) == null) {
-                if (self.types_by_name.get(f.base.data.name)) |t| return self.fit(try self.variant(t, f.name, &.{}, e.line), want, e.line);
-            }
+            if (try choiceNamed(self, f.base)) |t| return self.fit(try self.variant(t, f.name, &.{}, e.line), want, e.line);
             // A field of a freshly made value.
             const base = try self.value(f.base, null, .borrow);
             const field = try self.fieldOf(base.type, f.name, e.line);
@@ -410,6 +452,7 @@ pub fn appendLiteral(self: *Checker, acc: u32, bytes: []const u8) Error!void {
 pub fn format(self: *Checker, dst: u32, src: u32, t: *Type, line: u32) Error!void {
     switch (t.tag) {
         .row => return self.d.fail(line, "a whole row cannot be put in a text yet; use its items", .{}),
+        .task => return self.d.fail(line, "a task cannot be put in a text", .{}),
         .list, .table => return self.d.fail(line, "a whole {s} cannot be put in a text; go through it with `each`", .{if (t.tag == .list) "list" else "table"}),
         .real => {
             const width = try self.slots(1);

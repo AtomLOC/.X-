@@ -167,6 +167,17 @@ struct Asm {
         byte(0xE8);
         rel_to(label);
     }
+    void lea_label(int reg, uint32_t label) {
+        byte(static_cast<uint8_t>(0x48 | ((reg >> 3) << 2)));
+        byte(0x8D);
+        byte(static_cast<uint8_t>(0x05 | ((reg & 7) << 3)));
+        rel_to(label);
+    }
+    void call_reg(int reg) {
+        if (reg >= 8) byte(0x41);
+        byte(0xFF);
+        byte(static_cast<uint8_t>(0xD0 | (reg & 7)));
+    }
 
     void outside(Fixup::Target target, uint32_t offset) {
         image.fixups.push_back({target, here(), offset});
@@ -357,6 +368,7 @@ struct Gen {
     std::vector<uint32_t> strings;  // rdata offset of each literal
     uint32_t func_label = 0;        // first of nfuncs labels
     uint32_t runtime_label = 0;     // first of kRuntimeCount labels
+    std::vector<uint32_t> halt_heads;  // one for each source file
     uint32_t newline = 0, halt_head = 0, line_mark = 0, colon = 0, oom = 0, too_deep = 0, leaked = 0;
     uint32_t clear_screen = 0, go_home = 0;
     // The names of keys, spaced evenly so a key code can be turned into an offset.
@@ -374,6 +386,8 @@ struct Gen {
         std::string file(program.file_name.ptr, program.file_name.len);
         newline = text("\n");
         halt_head = text("halt: " + file);
+        for (uint32_t i = 0; i < program.nfiles; i++)
+            halt_heads.push_back(text("halt: " + std::string(program.files[i].ptr, program.files[i].len)));
         line_mark = text(":");
         colon = text(": ");
         oom = text("out of memory");
@@ -568,9 +582,12 @@ struct Gen {
 
     // A halt in a program names itself and ends the process. One in a DLL must not
     // take the host down, so it hands the call back with a message instead.
-    void halt_call(uint32_t line, const std::string& why, uint32_t reason) {
+    void halt_call(uint32_t where, const std::string& why, uint32_t reason) {
+        // The upper bits of a line say which file it is in.
+        const uint32_t file = where >> 24 < program.nfiles ? where >> 24 : 0;
+        const uint32_t line = where & 0xFFFFFF;
         if (program.library) {
-            std::string message = "halt: " + std::string(program.file_name.ptr, program.file_name.len);
+            std::string message = "halt: " + std::string(program.files[file].ptr, program.files[file].len);
             if (line) message += ":" + std::to_string(line);
             message += ": " + why;
             message += '\0';
@@ -578,17 +595,20 @@ struct Gen {
         } else {
             literal_to(RCX, reason);
             a.mov_imm(RDX, line);
+            literal_to(R8, halt_heads[file]);
         }
         a.call(rt(kHalt));
     }
 
     void program_halt() {
-        // halt(rcx = reason text, rdx = line or 0)
+        // halt(rcx = reason text, rdx = line or 0, r8 = "halt: " and the file)
         uint32_t reason = a.new_label();
         runtime_enter(kHalt);
         a.store(RBP, -24, RCX);
         a.store(RBP, -32, RDX);
-        write_literal(kStdErr, halt_head);
+        a.store(RBP, -40, R8);
+        a.load(RDX, RBP, -40);
+        write_call(kStdErr, RDX);
         a.load(RCX, RBP, -32);
         a.test_self(RCX);
         a.jcc(E, reason);
@@ -1760,6 +1780,15 @@ struct Gen {
             }
             case X_CALL:
                 a.call(func_label + static_cast<uint32_t>(in.imm));
+                put(in.dst, RAX);
+                break;
+            case X_FUNC_ADDR:
+                a.lea_label(RAX, func_label + static_cast<uint32_t>(in.imm));
+                put(in.dst, RAX);
+                break;
+            case X_CALL_PTR:
+                get(RAX, in.a);
+                a.call_reg(RAX);
                 put(in.dst, RAX);
                 break;
             case X_RET:

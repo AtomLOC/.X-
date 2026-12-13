@@ -175,6 +175,7 @@ pub fn exports(self: *Checker, program: ast.Program) Error![]ir.Export {
     for (program.tasks) |node| {
         if (!node.public) continue;
         const info = self.tasks.get(node.name).?;
+        if (info.generic) return self.d.fail(node.line, "a host cannot call a generic task; make `{s}` private", .{node.name});
         if (std.mem.startsWith(u8, node.name, "xm_"))
             return self.d.fail(node.line, "names starting `xm_` are kept for the library itself", .{});
         if (info.errs != null)

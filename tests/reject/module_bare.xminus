@@ -1,0 +1,7 @@
+\\ ! there is no task called `open`
+use screen
+use part_private
+
+task main
+    screen.say["{open[]}"]
+/task

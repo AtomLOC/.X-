@@ -1,0 +1,121 @@
+\\ Tasks inside records, called either way.
+\\ > at 1 2
+\\ > at 1 2
+\\ > 4 6 4 6
+\\ > 24
+\\ > ada: 3 items, ada
+\\ > 10
+\\ > 6 6
+\\ > done too small
+use screen
+
+record Point
+    x ~ whole
+    y ~ whole
+
+    task show[self]
+        screen.say["at {self.x} {self.y}"]
+    /task
+
+    task shift[change self, dx ~ whole, dy ~ whole]
+        self.x + dx -> self.x
+        self.y + dy -> self.y
+    /task
+
+    task sum[self] gives whole
+        give self.x + self.y
+    /task
+/record
+
+record Basket
+    owner ~ text
+    items ~ list of Point
+
+    task add[change self, x ~ whole]
+        self.items.add[Point[x = x, y = x]]
+    /task
+
+    task total[self] gives whole
+        0 -> flex n
+        each p in self.items
+            n + p.sum[] -> n
+        /each
+        give n
+    /task
+
+    task label[self] gives text
+        "{self.owner}: {self.items.size} items" -> new s
+        give s
+    /task
+
+    task close[take self] gives text
+        give copy self.owner
+    /task
+/record
+
+record Node
+    value ~ whole
+    kids ~ list of Node
+
+    task count[self] gives whole
+        self.value -> flex n
+        each kid in self.kids
+            n + kid.count[] -> n
+        /each
+        give n
+    /task
+/record
+
+choice Short
+    small
+/choice
+
+record Gate
+    limit ~ whole
+
+    task pass[self, n ~ whole] gives whole else Short
+        when n < self.limit
+            fail Short.small
+        /when
+        give n
+    /task
+/record
+
+task make[] gives Point
+    give Point[x = 2, y = 4]
+/task
+
+task main
+    Point[x = 1, y = 2] -> flex p
+    p.show[]
+    show[p]
+    p.shift[1, 1]
+    shift[change p, 2, 3]
+    screen.say["{p.x} {p.y} {p.x} {p.sum[] - 4}"]
+    Basket[owner = "ada", items = {}] -> flex b
+    b.add[3]
+    b.add[4]
+    add[change b, 5]
+    screen.say["{total[b]}"]
+    b.label[] -> new l
+    b.close[] -> new who
+    screen.say["{l}, {who}"]
+    {Point[x = 1, y = 2], Point[x = 3, y = 4]} -> flex ps
+    ps#1.shift[1, 2]
+    screen.say["{ps#1.sum[]}"]
+    Node[value = 1, kids = {}] -> flex root
+    root.kids.add[Node[value = 2, kids = {}]]
+    root.kids#0.kids.add[Node[value = 3, kids = {}]]
+    screen.say["{root.count[]} {count[root]}"]
+    make[] -> new made
+    Gate[limit = 5] -> new g
+    attempt g.pass[made.sum[]] -> new got
+        attempt pass[g, 1] -> new low
+            screen.say["{got} {low}"]
+        failed why
+            screen.say["done too small"]
+        /attempt
+    failed why2
+        screen.say["closed"]
+    /attempt
+/task

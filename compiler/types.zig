@@ -1,6 +1,6 @@
 //! The kinds a value can have.
 
-pub const Tag = enum { int, limited, real, truth, text, record, choice, row, list, table };
+pub const Tag = enum { int, limited, real, truth, text, record, choice, row, list, table, task };
 
 pub const Field = struct { name: []const u8, type: *Type, offset: u32 };
 
@@ -27,6 +27,8 @@ pub const Type = struct {
     /// Tables: the kind of the keys, and the hidden record of a key and value.
     key: ?*Type = null,
     entry: ?*Type = null,
+    /// Task kinds: what such a task takes and gives.
+    shape: ?*@import("check.zig").TaskInfo = null,
     /// Whether a list or table is inside, so copying means copying all of it.
     deep: bool = false,
     /// Size in 64-bit slots.

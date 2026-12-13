@@ -1,0 +1,11 @@
+\\ ! is already a field of
+record Box
+    size_now ~ whole
+
+    task size_now[self] gives whole
+        give 1
+    /task
+/record
+
+task main
+/task

@@ -106,19 +106,26 @@ pub const Task = struct {
     errs: ?TypeRef,
     needs: []const *Expr,
     promises: []const *Expr,
+    /// `with T that orders`: the kinds left open.
+    generics: []const Generic = &.{},
     body: []const Stmt,
     end_line: u32,
 };
 
+pub const Generic = struct { name: []const u8, skill: []const u8, line: u32 };
+
+/// Tasks a record promises to have. The tasks here have no bodies.
+pub const Skill = struct { public: bool = false, name: []const u8, line: u32, tasks: []const Task };
+
 pub const Field = struct { name: []const u8, type: TypeRef };
 
-pub const Record = struct { name: []const u8, line: u32, fields: []const Field };
+pub const Record = struct { public: bool = false, name: []const u8, line: u32, fields: []const Field, tasks: []const Task = &.{}, has: []const Generic = &.{} };
 
 pub const Variant = struct { name: []const u8, line: u32, fields: []const Field };
 
-pub const Choice = struct { name: []const u8, line: u32, variants: []const Variant };
+pub const Choice = struct { public: bool = false, name: []const u8, line: u32, variants: []const Variant };
 
-pub const Kind = struct { name: []const u8, line: u32, base: TypeRef, low: *Expr, high: *Expr };
+pub const Kind = struct { public: bool = false, name: []const u8, line: u32, base: TypeRef = undefined, low: *Expr = undefined, high: *Expr = undefined, shape: ?*const Task = null };
 
 /// A task that lives in another library. It has no body.
 pub const Foreign = struct {
@@ -129,15 +136,22 @@ pub const Foreign = struct {
     gives: ?TypeRef,
 };
 
-/// `100 -> new limit` at the top of a file.
-pub const Const = struct { name: []const u8, line: u32, value: *Expr, type: ?TypeRef };
+/// `use name`: a library, or the file `name.xminus`.
+pub const Use = struct { name: []const u8, line: u32 };
 
+/// `100 -> new limit` at the top of a file.
+pub const Const = struct { public: bool = false, name: []const u8, line: u32, value: *Expr, type: ?TypeRef };
+
+/// One file.
 pub const Program = struct {
+    /// The name other files use for this one; empty for the file being built.
+    module: []const u8 = "",
     consts: []const Const = &.{},
     foreign: []const Foreign = &.{},
-    uses: []const []const u8,
+    uses: []const Use,
     tasks: []const Task,
     records: []const Record,
+    skills: []const Skill = &.{},
     choices: []const Choice,
     kinds: []const Kind,
 };

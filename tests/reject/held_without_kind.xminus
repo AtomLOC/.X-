@@ -1,0 +1,20 @@
+\\ ! `add` is a task; call it with
+use screen
+
+kind Join = task[a ~ whole, b ~ whole] gives whole
+
+task add[a ~ whole, b ~ whole] gives whole
+    give a + b
+/task
+
+task one[a ~ whole] gives whole
+    give a
+/task
+
+task anyway[a ~ T, b ~ T] gives T with T that exists
+    give copy a
+/task
+
+task main
+    add -> new f
+/task

@@ -1,0 +1,35 @@
+\\ Used by modules.xminus.
+use screen
+use part_numbers
+
+public 100 -> new limit
+10 -> new hidden
+
+public record Point
+    x ~ whole
+    y ~ whole
+/record
+
+public choice Shape
+    dot
+    square[side ~ whole]
+/choice
+
+public kind Percent = whole 0 .. 100
+
+public task area[s ~ Shape] gives whole
+    choose s
+        on dot
+            give 0
+        on square[side]
+            give part_numbers.times[side, side]
+    /choose
+/task
+
+task secret[] gives whole
+    give hidden
+/task
+
+public task origin[] gives Point
+    give Point[x = secret[], y = limit]
+/task

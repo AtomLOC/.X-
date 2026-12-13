@@ -1,0 +1,19 @@
+public task open[] gives whole
+    give 1
+/task
+
+task shut[] gives whole
+    give 2
+/task
+
+record Hidden
+    a ~ whole
+/record
+
+public record Shown
+    a ~ whole
+
+    task peek[self] gives whole
+        give self.a
+    /task
+/record

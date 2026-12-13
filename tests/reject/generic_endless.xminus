@@ -1,0 +1,15 @@
+\\ ! too many different kinds
+use screen
+
+skill Draws
+    task draw[self]
+/skill
+
+task deeper[a ~ T] with T that exists
+    {} -> flex more ~ list of T
+    deeper[more]
+/task
+
+task main
+    deeper[1]
+/task

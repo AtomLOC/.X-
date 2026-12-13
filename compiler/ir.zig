@@ -58,6 +58,8 @@ pub const Op = enum(u8) {
     fcmp, // dst = whether the Cond in sub holds for two reals
     bits, // dst = a <BitOp in sub> b
     lib, // dst = what runtime routine number imm gives for the outgoing arguments
+    func_addr, // dst = the address of task number imm
+    call_ptr, // dst = status of the task whose address is a
 };
 
 pub const RealOp = enum(u8) { add, sub, mul, div, neg, from_whole, from_natural, to_whole, to_natural, single, to_bits32, from_bits32, check, sqrt };
@@ -138,4 +140,7 @@ pub const Program = extern struct {
     nexports: u32 = 0,
     imports: [*]const Import = undefined,
     nimports: u32 = 0,
+    /// The source files, by the number a line carries in its upper bits.
+    files: [*]const Str = undefined,
+    nfiles: u32 = 0,
 };

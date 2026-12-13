@@ -1,0 +1,135 @@
+\\ A task held as a value: passed, stored, and called.
+\\ > 1 2 3 9
+\\ > 9 3 2 1
+\\ > 30 7
+\\ > 3 4
+\\ > 12
+\\ > log ada
+\\ > 25 5
+\\ > 400000
+\\ > too small
+use screen
+
+kind Order = task[a ~ whole, b ~ whole] gives truth
+kind Change = task[change n ~ whole]
+kind Say = task[who ~ text]
+kind Join = task[a ~ whole, b ~ whole] gives whole
+
+choice Small
+    small[n ~ whole]
+/choice
+
+kind Check = task[n ~ whole] gives whole else Small
+
+task rising[a ~ whole, b ~ whole] gives truth
+    give a < b
+/task
+
+task falling[a ~ whole, b ~ whole] gives truth
+    give a > b
+/task
+
+task sort_by[change items ~ list of whole, before ~ Order]
+    each i in 1 upto items.size
+        i -> flex at
+        during at > 0 and before[items#at, items#(at - 1)]
+            items#at -> new held
+            items#(at - 1) -> items#at
+            held -> items#(at - 1)
+            at - 1 -> at
+        /during
+    /each
+/task
+
+task bump[change n ~ whole]
+    n + 1 -> n
+/task
+
+task note[who ~ text]
+    screen.say["log {who}"]
+/task
+
+task add[a ~ whole, b ~ whole] gives whole
+    give a + b
+/task
+
+task times[a ~ whole, b ~ whole] gives whole
+    give a * b
+/task
+
+task big[n ~ whole] gives whole else Small
+    when n < 10
+        fail Small.small[n]
+    /when
+    give n
+/task
+
+record Tool
+    name ~ text
+    join ~ Join
+
+    task apply[self, a ~ whole, b ~ whole] gives whole
+        give self.join[a, b]
+    /task
+/record
+
+task pick[up ~ truth] gives Order
+    when up
+        give rising
+    /when
+    give falling
+/task
+
+task show[items ~ list of whole]
+    screen.say["{items#0} {items#1} {items#2} {items#3}"]
+/task
+
+task main
+    {3, 9, 1, 2} -> flex numbers
+    sort_by[change numbers, rising]
+    show[numbers]
+    pick[no] -> new order
+    sort_by[change numbers, order]
+    show[numbers]
+
+    add -> flex join ~ Join
+    join[10, 20] -> new a
+    3 -> flex n
+    bump -> new step ~ Change
+    step[change n]
+    step[change n]
+    step[change n]
+    step[change n]
+    screen.say["{a} {n}"]
+    Tool[name = "sum", join = add] -> flex tool
+    tool.apply[1, 2] -> new b
+    times -> tool.join
+    tool.apply[2, 2] -> new c
+    screen.say["{b} {c}"]
+    times -> join
+    screen.say["{join[3, 4]}"]
+
+    note -> new say ~ Say
+    "ada" -> new who
+    say[who]
+
+    {add, times} -> new joins ~ list of Join
+    0 -> flex i
+    joins#1 -> new second
+    joins#0 -> new first
+    screen.say["{second[5, 5]} {first[2, 3]}"]
+
+    add -> new plus ~ Join
+    0 -> flex total
+    each k in 0 upto 200000
+        plus[total, 2] -> total
+    /each
+    screen.say["{total}"]
+
+    big -> new at_least ~ Check
+    attempt at_least[4] -> new got
+        screen.say["{got}"]
+    failed why
+        screen.say["too small"]
+    /attempt
+/task

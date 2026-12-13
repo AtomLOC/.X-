@@ -1,0 +1,17 @@
+\\ ! is not written the way the skill `Draws` asks
+use screen
+
+skill Draws
+    task draw[self]
+/skill
+
+record Dot has Draws
+    n ~ whole
+
+    task draw[change self]
+        self.n + 1 -> self.n
+    /task
+/record
+
+task main
+/task

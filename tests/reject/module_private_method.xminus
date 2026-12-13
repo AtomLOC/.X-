@@ -1,0 +1,8 @@
+\\ ! `peek` is not `public` in `part_private.Shown`
+use screen
+use part_private
+
+task main
+    part_private.Shown[a = 1] -> new s
+    screen.say["{s.peek[]}"]
+/task

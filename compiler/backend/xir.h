@@ -10,7 +10,7 @@ enum XOp : uint8_t {
     X_TEXT, X_SAY, X_SAY_ERR, X_CONCAT, X_ITOS, X_TEQ, X_RETAIN, X_RELEASE,
     X_ARG, X_CALL, X_RET, X_HALT, X_EXIT, X_LEAK_CHECK, X_JCMP,
     X_INDEX, X_WRITE, X_CLEAR, X_HOME, X_KEY, X_MILLIS, X_WAIT,
-    X_EXTEND, X_CSTRING, X_FROM_C, X_FFI, X_REAL, X_FCMP, X_BITS, X_LIB,
+    X_EXTEND, X_CSTRING, X_FROM_C, X_FFI, X_REAL, X_FCMP, X_BITS, X_LIB, X_FUNC_ADDR, X_CALL_PTR,
 };
 
 enum XCond : uint8_t { X_EQ, X_NE, X_LT, X_LE, X_GT, X_GE };
@@ -97,6 +97,8 @@ struct XProgram {
     uint32_t nexports;
     const XImport* imports;
     uint32_t nimports;
+    const XStr* files;  // by the number a line carries above its low 24 bits
+    uint32_t nfiles;
 };
 
 extern "C" {

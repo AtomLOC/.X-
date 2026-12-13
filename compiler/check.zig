@@ -23,11 +23,22 @@ pub const ParamInfo = struct { mode: ast.Mode, name: []const u8, type: *Type };
 
 pub const TaskInfo = struct {
     index: u32,
+    /// The file it is written in.
+    module: []const u8 = "",
     node: ast.Task,
     params: []ParamInfo,
     gives: ?*Type,
     errs: ?*Type,
+    /// Left open with `with`: this one is never built, only copies with the kinds filled in.
+    generic: bool = false,
+    /// What the open names stand for in a copy.
+    bound: []const Binding = &.{},
 };
+
+pub const Binding = struct { name: []const u8, type: *Type };
+
+/// A skill and where it was written.
+pub const SkillInfo = struct { node: ast.Skill, module: []const u8 };
 
 /// A task declared in a `foreign` block.
 pub const ForeignInfo = struct {
@@ -114,8 +125,24 @@ pub const Constant = struct { value: *const ast.Expr, type: ?*Type };
 pub const Checker = struct {
     arena: std.mem.Allocator,
     consts: std.StringHashMapUnmanaged(Constant) = .empty,
-    /// The libraries named with `use`.
-    used: std.StringHashMapUnmanaged(void) = .empty,
+    /// What the file being checked names with `use`.
+    used: *std.StringHashMapUnmanaged(void) = undefined,
+    /// The file being checked; empty for the one being built.
+    module: []const u8 = "",
+    uses_of: std.StringHashMapUnmanaged(*std.StringHashMapUnmanaged(void)) = .empty,
+    /// Every task, in the order their numbers were given out.
+    all_tasks: std.ArrayList(*TaskInfo) = .empty,
+    /// Every function of the program, by number.
+    funcs: std.ArrayList(ir.Func) = .empty,
+    skills: std.StringHashMapUnmanaged(SkillInfo) = .empty,
+    /// The skills each record says it has, as `record skill`.
+    records_with: std.StringHashMapUnmanaged(void) = .empty,
+    /// What the open names mean in the generic task being built.
+    bound: []const Binding = &.{},
+    copies: std.StringHashMapUnmanaged(*TaskInfo) = .empty,
+    /// The other files read, and every `public` name in them.
+    modules: std.StringHashMapUnmanaged(void) = .empty,
+    public_names: std.StringHashMapUnmanaged(void) = .empty,
     /// The `maybe` kinds made so far.
     maybes: std.ArrayList(*Type) = .empty,
     d: *diag.Diag,
@@ -130,8 +157,6 @@ pub const Checker = struct {
     entries: std.ArrayList(*Type) = .empty,
     /// The small tasks written for lists and tables, and where their numbers start.
     helpers: std.StringHashMapUnmanaged(u32) = .empty,
-    helper_funcs: std.ArrayList(ir.Func) = .empty,
-    helper_base: u32 = 0,
     laid_out: bool = false,
     optimise: bool = true,
     library: bool = false,
@@ -149,8 +174,17 @@ pub const Checker = struct {
     pub const declareFields = declare_file.declareFields;
     pub const layout = declare_file.layout;
 
+    pub const enterModule = declare_file.enterModule;
+    pub const global = declare_file.global;
+    pub const typeNamed = declare_file.typeNamed;
+    pub const member = declare_file.member;
     pub const listType = declare_file.listType;
     pub const tableType = declare_file.tableType;
+
+    // ───────── check/generic.zig ─────────
+    const generic_file = @import("check/generic.zig");
+    pub const concrete = generic_file.concrete;
+    pub const checkSkills = generic_file.checkSkills;
 
     // ───────── check/containers.zig ─────────
     const containers_file = @import("check/containers.zig");
@@ -318,6 +352,8 @@ pub const Checker = struct {
         var function: Function = .{ .task = info };
         self.f = &function;
         const node = info.node;
+        self.enterModule(info.module);
+        self.bound = info.bound;
 
         _ = try self.slots(1); // where to write the result
         // Parameter words arrive in the first slots, in order.
@@ -356,7 +392,9 @@ pub const Checker = struct {
     fn start(self: *Checker, main_task: *TaskInfo, check_leaks: bool) Error!ir.Func {
         var function: Function = .{};
         self.f = &function;
-        const r = try self.invoke(main_task, &.{}, main_task.node.line);
+        self.enterModule("");
+        self.bound = &.{};
+        const r = try self.invoke(.{ .info = main_task, .args = &.{} }, main_task.node.line);
         if (main_task.errs) |errs| {
             const ok = self.newLabel();
             try self.jumpIfZero(r.status, ok);
@@ -374,31 +412,52 @@ pub const Checker = struct {
         return self.finish();
     }
 
-    pub fn run(self: *Checker, program: ast.Program, file_name: []const u8, check_leaks: bool) Error!ir.Program {
+    /// `files` are the programs read, the ones others use first and the one being
+    /// built last. `names` are their file names, the one being built first.
+    pub fn run(self: *Checker, files: []const ast.Program, names: []const []const u8, check_leaks: bool) Error!ir.Program {
+        const program = files[files.len - 1];
+        const file_name = names[0];
         // Fixed values are worked out before any task, in a place of their own.
         var outside: Function = .{};
         self.f = &outside;
-        try self.declare(program);
+        try self.declare(files);
+        self.enterModule("");
         const main_task = self.tasks.get("main");
         if (main_task) |m| {
-            if (m.params.len != 0 or m.gives != null)
+            if (m.params.len != 0 or m.gives != null or m.generic)
                 return self.d.fail(m.node.line, "`main` takes nothing and gives nothing; write `task main` or `task main else Kind`", .{});
         } else if (!self.library) return self.d.fail(1, "a program needs a `task main`", .{});
 
-        const count = program.tasks.len + @intFromBool(!self.library);
-        self.helper_base = @intCast(count);
-        var funcs = try self.arena.alloc(ir.Func, count);
-        for (program.tasks, funcs[0..program.tasks.len]) |node, *out| out.* = try self.task(self.tasks.get(node.name).?);
-        if (!self.library) funcs[program.tasks.len] = try self.start(main_task.?, check_leaks);
+        // The code that runs first takes the next number. Copies of generic tasks
+        // and the helpers of lists and tables are numbered as they are wanted.
+        const start_index: u32 = @intCast(self.funcs.items.len);
+        if (!self.library) {
+            try self.funcs.append(self.arena, undefined);
+            const made = try self.start(main_task.?, check_leaks);
+            self.funcs.items[start_index] = made;
+        }
+        var next: usize = 0;
+        while (next < self.all_tasks.items.len) : (next += 1) {
+            const info = self.all_tasks.items[next];
+            const made = self.task(info) catch |err| {
+                if (err == error.Compile and info.bound.len != 0) {
+                    for (info.bound) |b|
+                        self.d.message = try std.fmt.allocPrint(self.arena, "{s} (where `{s}` is `{s}`)", .{ self.d.message, b.name, b.type.name });
+                }
+                return err;
+            };
+            self.funcs.items[info.index] = made;
+        }
+        self.enterModule("");
+        self.bound = &.{};
         const public: []const ir.Export = if (self.library) try self.exports(program) else &.{};
-        if (self.helper_funcs.items.len != 0)
-            funcs = try std.mem.concat(self.arena, ir.Func, &.{ funcs, self.helper_funcs.items });
+        const funcs = self.funcs.items;
         if (self.optimise) try self.optimiseAll(funcs);
 
         return .{
             .funcs = funcs.ptr,
             .nfuncs = @intCast(funcs.len),
-            .start_func = if (self.library) 0 else @intCast(program.tasks.len),
+            .start_func = if (self.library) 0 else start_index,
             .strings = self.strings.items.ptr,
             .nstrings = @intCast(self.strings.items.len),
             .file_name = .{ .ptr = file_name.ptr, .len = @intCast(file_name.len) },
@@ -407,6 +466,12 @@ pub const Checker = struct {
             .nexports = @intCast(public.len),
             .imports = self.imports.items.ptr,
             .nimports = @intCast(self.imports.items.len),
+            .files = blk: {
+                const out = try self.arena.alloc(ir.Str, names.len);
+                for (names, out) |n, *o| o.* = .{ .ptr = n.ptr, .len = @intCast(n.len) };
+                break :blk out.ptr;
+            },
+            .nfiles = @intCast(names.len),
         };
     }
 };

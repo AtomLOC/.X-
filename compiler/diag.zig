@@ -4,6 +4,18 @@ const std = @import("std");
 
 pub const Error = error{ Compile, OutOfMemory };
 
+/// A line number carries its file in the upper bits, so that an error or a halt
+/// can name the right one. File 0 is the one being built.
+pub const file_shift = 24;
+
+pub fn lineOf(line: u32) u32 {
+    return line & ((1 << file_shift) - 1);
+}
+
+pub fn fileOf(line: u32) u32 {
+    return line >> file_shift;
+}
+
 pub const Diag = struct {
     arena: std.mem.Allocator,
     line: u32 = 0,

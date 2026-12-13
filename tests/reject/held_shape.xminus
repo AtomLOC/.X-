@@ -1,0 +1,20 @@
+\\ ! does not take and give what `Join` says
+use screen
+
+kind Join = task[a ~ whole, b ~ whole] gives whole
+
+task add[a ~ whole, b ~ whole] gives whole
+    give a + b
+/task
+
+task one[a ~ whole] gives whole
+    give a
+/task
+
+task anyway[a ~ T, b ~ T] gives T with T that exists
+    give copy a
+/task
+
+task main
+    one -> new f ~ Join
+/task
