@@ -1,0 +1,141 @@
+\\ Skills, and tasks written once for many kinds.
+\\ > dot 3
+\\ > dot 4
+\\ > ring 5
+\\ > 7 2.5 pear
+\\ > none
+\\ > 3 3
+\\ > 9 cd
+\\ > 20
+\\ > 6 ab,ab
+\\ > yes no
+use screen
+use part_drawing
+
+record Dot has part_drawing.Draws
+    n ~ whole
+
+    task draw[self]
+        screen.say["dot {self.n}"]
+    /task
+
+    task size_of[self] gives whole
+        give self.n
+    /task
+/record
+
+skill Grows
+    task grow[change self, by ~ whole]
+/skill
+
+record Ring has part_drawing.Draws, Grows
+    r ~ whole
+
+    task draw[self]
+        screen.say["ring {self.r}"]
+    /task
+
+    task size_of[self] gives whole
+        give self.r
+    /task
+
+    task grow[change self, by ~ whole]
+        self.r + by -> self.r
+    /task
+/record
+
+task grow_twice[change x ~ T] with T that Grows
+    x.grow[10]
+    x.grow[x.r - x.r + 5]
+/task
+
+task swap[change a ~ T, change b ~ T] with T that exists
+    copy a -> new keep
+    copy b -> a
+    copy keep -> b
+/task
+
+task count_of[items ~ list of T, wanted ~ T] gives whole with T that equals
+    0 -> flex n
+    each item in items
+        when item is wanted
+            n + 1 -> n
+        /when
+    /each
+    give n
+/task
+
+task sum[items ~ list of T] gives T with T that adds
+    copy items#0 -> flex total
+    each i in 1 upto items.size
+        total + items#i -> total
+    /each
+    give total
+/task
+
+\\ A generic task that calls itself.
+task depth[x ~ T, left ~ whole] gives whole with T that exists
+    when left is 0
+        give 0
+    /when
+    give depth[x, left - 1] + 1
+/task
+
+task pair[x ~ T] gives list of T with T that exists
+    give {copy x, copy x}
+/task
+
+task same[a ~ T, b ~ T] gives truth with T that equals
+    give a is b
+/task
+
+task main
+    {Dot[n = 3], Dot[n = 4]} -> new dots
+    part_drawing.show_all[dots]
+    {Ring[r = 5]} -> new rings
+    part_drawing.show_all[rings]
+
+    {3, 7, 1} -> new numbers
+    {2.5, 0.5} -> new reals
+    {"apple", "pear", "fig"} -> new words
+    part_drawing.largest[numbers] -> new a
+    part_drawing.largest[reals] -> new b
+    part_drawing.largest[words] -> new c
+    choose a
+        on some[x]
+            choose b
+                on some[y]
+                    choose c
+                        on some[z]
+                            screen.say["{x} {y} {z}"]
+                        on none
+                    /choose
+                on none
+            /choose
+        on none
+    /choose
+    {} -> new empty ~ list of whole
+    part_drawing.largest[empty] -> new d
+    when d is none
+        screen.say["none"]
+    /when
+
+    "fig" -> new f
+    count_of[{1, 2, 1, 1}, 1] -> new ones
+    screen.say["{ones} {count_of[words, f] + 2}"]
+    9 -> flex p
+    2 -> flex q
+    swap[change p, change q]
+    "ab" -> flex s
+    "cd" -> flex t
+    swap[change s, change t]
+    screen.say["{q} {s}"]
+    Ring[r = 5] -> flex ring
+    grow_twice[change ring]
+    screen.say["{ring.r}"]
+    pair[t] -> new two
+    sum[{1, 2, 3}] -> new six
+    screen.say["{six} {two#0},{two#1}"]
+    "{same[depth[s, 4], 4]} {same[s, t]}" -> new answers
+    screen.say[answers]
+/task

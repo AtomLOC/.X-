@@ -1,0 +1,13 @@
+\\ Used by modules.xminus and part_shapes.xminus.
+public task times[a ~ whole, b ~ whole] gives whole
+    give a * b
+/task
+
+\\ The same name as a task in the other files: each file has its own.
+task secret[] gives whole
+    give 7
+/task
+
+public task lucky[] gives whole
+    give secret[]
+/task

@@ -1,0 +1,7 @@
+\\ ! has nothing public called `absent`
+use screen
+use part_private
+
+task main
+    screen.say["{part_private.absent[]}"]
+/task

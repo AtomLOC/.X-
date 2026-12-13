@@ -1,0 +1,7 @@
+\\ ! is not `public` in `part_private`
+use screen
+use part_private
+
+task main
+    screen.say["{part_private.shut[]}"]
+/task

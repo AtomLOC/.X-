@@ -1,0 +1,15 @@
+\\ ! (where `T` is `text`)
+use screen
+
+skill Draws
+    task draw[self]
+/skill
+
+task twice[a ~ T] gives T with T that exists
+    give a * 2
+/task
+
+task main
+    "x" -> new s
+    twice[s] -> new t
+/task

@@ -1,0 +1,26 @@
+\\ Several files: each has its own names, and only `public` ones are seen.
+\\ > 100
+\\ > 10 100
+\\ > 36 0 9
+\\ > 7 1
+\\ > 50 100
+use screen
+use part_shapes
+use part_numbers
+
+task secret[] gives whole
+    give 1
+/task
+
+task main
+    screen.say["{part_shapes.limit}"]
+    part_shapes.origin[] -> new at ~ part_shapes.Point
+    screen.say["{at.x} {at.y}"]
+    part_shapes.Shape.square[6] -> new s
+    part_shapes.Shape.dot -> new d ~ part_shapes.Shape
+    screen.say["{part_shapes.area[s]} {part_shapes.area[d]} {part_shapes.area[part_shapes.Shape.square[3]]}"]
+    screen.say["{part_numbers.lucky[]} {secret[]}"]
+    part_shapes.Percent[50] -> new p
+    part_shapes.Point[x = part_shapes.limit, y = 0] -> new q
+    screen.say["{p} {q.x}"]
+/task

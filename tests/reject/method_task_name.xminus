@@ -1,0 +1,13 @@
+\\ ! would be unclear
+record Box
+    n ~ whole
+
+    task look[self]
+    /task
+/record
+
+task look[b ~ Box]
+/task
+
+task main
+/task

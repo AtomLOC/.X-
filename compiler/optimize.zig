@@ -64,12 +64,12 @@ const Operands = struct {
 fn uses(in: ir.Inst) Operands {
     var out: Operands = .{};
     switch (in.op) {
-        .copy, .load, .addi, .neg, .not_, .range, .jz, .jnz, .say, .say_err, .itos, .retain, .release, .arg, .write, .wait, .extend, .cstring, .from_c => out.add(in.a),
+        .copy, .load, .addi, .neg, .not_, .range, .jz, .jnz, .say, .say_err, .itos, .retain, .release, .arg, .write, .wait, .extend, .cstring, .from_c, .call_ptr => out.add(in.a),
         .store, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp, .concat, .teq, .jcmp, .index, .real, .fcmp, .bits => {
             out.add(in.a);
             out.add(in.b);
         },
-        .const_, .addr, .label, .jmp, .text, .call, .ret, .halt, .exit, .leak_check, .clear, .home, .key, .millis, .ffi, .lib => {},
+        .const_, .addr, .label, .jmp, .text, .call, .ret, .halt, .exit, .leak_check, .clear, .home, .key, .millis, .ffi, .lib, .func_addr => {},
     }
     return out;
 }
@@ -77,9 +77,9 @@ fn uses(in: ir.Inst) Operands {
 /// Whether `a` and `b` of an instruction name slots. A negative one never does.
 pub fn slotIn(op: ir.Op) struct { a: bool, b: bool } {
     return switch (op) {
-        .copy, .load, .addi, .neg, .not_, .range, .jz, .jnz, .say, .say_err, .itos, .retain, .release, .arg, .write, .wait, .extend, .cstring, .from_c, .addr => .{ .a = true, .b = false },
+        .copy, .load, .addi, .neg, .not_, .range, .jz, .jnz, .say, .say_err, .itos, .retain, .release, .arg, .write, .wait, .extend, .cstring, .from_c, .addr, .call_ptr => .{ .a = true, .b = false },
         .store, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .cmp, .concat, .teq, .jcmp, .index, .real, .fcmp, .bits => .{ .a = true, .b = true },
-        .const_, .label, .jmp, .text, .call, .ret, .halt, .exit, .leak_check, .clear, .home, .key, .millis, .ffi, .lib => .{ .a = false, .b = false },
+        .const_, .label, .jmp, .text, .call, .ret, .halt, .exit, .leak_check, .clear, .home, .key, .millis, .ffi, .lib, .func_addr => .{ .a = false, .b = false },
     };
 }
 
@@ -119,7 +119,7 @@ fn pack(arena: std.mem.Allocator, code: []ir.Inst, regs: []i8, zero: []u32, npar
 
 pub fn def(in: ir.Inst) ?u32 {
     return switch (in.op) {
-        .const_, .copy, .addr, .load, .addi, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .neg, .not_, .cmp, .text, .concat, .itos, .teq, .call, .index, .key, .millis, .extend, .cstring, .from_c, .ffi, .real, .fcmp, .bits, .lib => @intCast(in.dst),
+        .const_, .copy, .addr, .load, .addi, .add, .sub, .mul, .div, .mod, .wadd, .wsub, .wmul, .neg, .not_, .cmp, .text, .concat, .itos, .teq, .call, .index, .key, .millis, .extend, .cstring, .from_c, .ffi, .real, .fcmp, .bits, .lib, .func_addr, .call_ptr => @intCast(in.dst),
         else => null,
     };
 }
@@ -134,7 +134,7 @@ fn endsBlock(op: ir.Op) bool {
 /// Whether the instruction calls something, destroying the passing registers.
 fn calls(op: ir.Op) bool {
     return switch (op) {
-        .call, .say, .say_err, .concat, .itos, .teq, .retain, .release, .leak_check, .exit, .halt, .write, .clear, .home, .key, .millis, .wait, .cstring, .from_c, .ffi, .lib => true,
+        .call, .say, .say_err, .concat, .itos, .teq, .retain, .release, .leak_check, .exit, .halt, .write, .clear, .home, .key, .millis, .wait, .cstring, .from_c, .ffi, .lib, .call_ptr => true,
         else => false,
     };
 }

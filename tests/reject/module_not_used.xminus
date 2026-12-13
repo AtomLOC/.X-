@@ -1,0 +1,7 @@
+\\ ! write `use part_private` at the top of the file
+use screen
+use part_middle
+
+task main
+    screen.say["{part_private.open[]}"]
+/task

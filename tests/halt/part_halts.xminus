@@ -1,0 +1,4 @@
+public task boom[n ~ whole] gives whole
+    {} -> new empty ~ list of whole
+    give empty#n
+/task

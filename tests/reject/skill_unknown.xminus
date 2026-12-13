@@ -1,0 +1,13 @@
+\\ ! there is no skill called `Flies`
+use screen
+
+skill Draws
+    task draw[self]
+/skill
+
+record Dot has Flies
+    n ~ whole
+/record
+
+task main
+/task

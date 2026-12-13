@@ -1,0 +1,15 @@
+\\ ! `text`
+use screen
+
+skill Draws
+    task draw[self]
+/skill
+
+task both[a ~ T, b ~ T] with T that exists
+/task
+
+task main
+    1 -> new n
+    "x" -> new s
+    both[n, s]
+/task

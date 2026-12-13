@@ -1,0 +1,7 @@
+\\ ! part_broken.xminus:2:
+use screen
+use part_broken
+
+task main
+    screen.say["x"]
+/task

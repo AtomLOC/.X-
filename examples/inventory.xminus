@@ -1,0 +1,43 @@
+\\ A shop's stock, in two files: methods, a skill, a generic task and a task
+\\ passed as a value.
+\\ > -- by name
+\\ > 12 x apple at 3
+\\ > 5 x bread at 12
+\\ > 2 x cheese at 40
+\\ > could not sell: 2 left
+\\ > -- by worth
+\\ > 2 x cheese at 40
+\\ > 5 x bread at 12
+\\ > 9 x apple at 3
+\\ > stock is worth 167
+use screen
+use stock
+
+task main
+    {
+        stock.Item[name = "cheese", price = 40, count = 2],
+        stock.Item[name = "apple", price = 3, count = 12],
+        stock.Item[name = "bread", price = 12, count = 5]
+    } -> flex items
+
+    screen.say["-- by name"]
+    stock.put_in_order[change items, stock.by_name]
+    stock.show[items]
+
+    attempt items#2.sell[5]
+    failed why
+        choose why
+            on only[left]
+                screen.say["could not sell: {left} left"]
+        /choose
+    /attempt
+    attempt items#0.sell[3]
+    failed
+        screen.say["not enough apples"]
+    /attempt
+
+    screen.say["-- by worth"]
+    stock.put_in_order[change items, stock.by_worth]
+    stock.show[items]
+    screen.say["stock is worth {stock.total[items]}"]
+/task

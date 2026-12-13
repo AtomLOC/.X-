@@ -1,0 +1,18 @@
+\\ A fixed value can be given back, and cannot be changed.
+\\ > 10 hi
+use screen
+
+10 -> new limit
+"hi" -> new word
+
+task most[] gives whole
+    give limit
+/task
+
+task hello[] gives text
+    give word
+/task
+
+task main
+    screen.say["{most[]} {hello[]}"]
+/task

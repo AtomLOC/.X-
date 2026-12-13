@@ -73,6 +73,8 @@ pub fn main(init: std.process.Init) !u8 {
                 defer walker.deinit();
                 while (try walker.next(io)) |entry| {
                     if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".xminus")) continue;
+                    // A `part_` file is only there for another test to `use`.
+                    if (std.mem.startsWith(u8, entry.basename, "part_")) continue;
                     const library = std.mem.startsWith(u8, entry.path, "library");
                     if (library != libraries) continue;
                     const path = try std.fs.path.join(arena, &.{ folder, entry.path });

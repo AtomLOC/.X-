@@ -387,7 +387,7 @@ choice    = "choice" NAME variant* "/choice"
 variant   = NAME ("[" field ("," field)* "]")?
 skill     = "skill" NAME signature* "/skill"
 signature = "task" NAME params? result?
-kind      = "kind" NAME "=" type (expr ".." expr)?
+kind      = "kind" NAME "=" (type (expr ".." expr)? | "task" params result?)
 constant  = expr "->" "new" NAME ("~" type)?
 foreign   = "foreign" TEXT signature* "/foreign"
 
@@ -441,7 +441,46 @@ itself. It never turns X- into another language, and it uses no LLVM for X- prog
 whole, natural and real kinds, `truth`, `text`, limited kinds, records, choices, rows,
 `maybe`, lists and tables, fixed values at the top of a file, `when`,
 `each` (`thru`, `upto`, `in`), `during`, `forever`, `stop`, `skip`, `choose`, `else` failures with
-`check`, `attempt` and `fail`, `copy`, `move`, `public task`, `foreign` and `raw`.
+`check`, `attempt` and `fail`, `copy`, `move`, `public`, `foreign` and `raw`, several files,
+tasks inside records, `skill`, generic tasks and tasks held as values.
+
+**Several files.** `use stock` reads `stock.xminus` from the folder of the file being built.
+Each file has its own names. Only what is marked `public` there can be named, always with
+the file in front: `stock.total[x]`, `stock.Item[...]`, `item ~ stock.Item`. Files may not
+use one another in a circle back to the file being built. A compile error or a halt names the
+file it happened in. A program is at most 200 files.
+
+**Tasks inside records.** They come after the fields, and take `self`, `change self` or
+`take self` first. `dot.draw[]` and `draw[dot]` are the same call. The dotted form passes the
+value the way `self` says; the plain form repeats the word, as any call does:
+`grow[change ring]`. A record's task cannot share its name with a field or with a task in
+the same file.
+
+**Skills.** `skill Draws` lists tasks, each starting with `self`, without bodies.
+`record Dot has Draws` must then contain each one, written the same way.
+
+**Generic tasks.** `task largest[items ~ list of T] gives maybe T with T that orders` is
+written once. Each call works out `T` from what it is given, and a copy of the task is
+checked and built for that kind. A task is therefore checked only for the kinds it is used
+with. `T` must be able to do what it says:
+
+| `with T that` | `T` is |
+|---|---|
+| `orders` | a number or a text, so `<` and `>` work |
+| `adds` | a number |
+| `equals` | a number, `truth` or a text, so `is` works |
+| `exists` | anything |
+| a skill, such as `Draws` | a record that `has` it |
+
+A number written by hand decides `T` only if no named value does. A host cannot call a
+generic task.
+
+**Tasks as values.** `kind Order = task[a ~ whole, b ~ whole] gives truth` names what a task
+takes and gives. Naming a matching task where an `Order` is wanted gives a value that can be
+stored, passed and called: `sort_by[change xs, falling]`, `before[a, b]`. The kinds, the
+words `change` and `take`, the result and the failure must all match. A generic task, a
+`foreign` task and a record's task cannot be held, and such a value cannot be compared,
+printed or passed out of a DLL.
 
 **Rows.** `row[8] of whole[0]` makes a row of eight items, each starting at 0. Items are
 `r#0` to `r#7`, and `r.size` is 8. A fixed item number outside the row does not compile;
@@ -568,9 +607,8 @@ row of `whole` and `natural`, and give back a number, `truth` or `text`. A given
 is copied and the library's own memory is not freed. A wrong declaration can crash the
 program: the compiler cannot check it. A missing function stops the program as it starts.
 
-**Not yet:** several files, skills, generics,
-calling your own tasks with `.`, doing things at once, `address`, GPU tasks, and other
-libraries. The compiler says so when a program uses one.
+**Not yet:** files and networking, dates, doing things at once, `address`, GPU tasks, and
+other libraries. The compiler says so when a program uses one.
 
 **Differences from the design:** every contract and limit is checked while running, except
 those made only of fixed numbers. Text is reference counted underneath, which the program

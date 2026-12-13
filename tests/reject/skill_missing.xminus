@@ -1,0 +1,13 @@
+\\ ! says it has `Draws` but has no `draw`
+use screen
+
+skill Draws
+    task draw[self]
+/skill
+
+record Dot has Draws
+    n ~ whole
+/record
+
+task main
+/task

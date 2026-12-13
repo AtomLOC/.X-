@@ -1,0 +1,13 @@
+\\ ! cannot tell what `T` is
+use screen
+
+skill Draws
+    task draw[self]
+/skill
+
+task nothing[items ~ list of T] with T that exists
+/task
+
+task main
+    nothing[{}]
+/task

@@ -1,0 +1,23 @@
+\\ ! there is no task called `grow`
+use screen
+
+record Box
+    name ~ text
+    size_now ~ whole
+
+    task grow[change self]
+        self.size_now + 1 -> self.size_now
+    /task
+
+    task open[take self] gives text
+        give copy self.name
+    /task
+
+    task with[change self, change other ~ Box]
+        other.size_now -> self.size_now
+    /task
+/record
+
+task main
+    grow[]
+/task

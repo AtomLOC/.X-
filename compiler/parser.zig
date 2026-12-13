@@ -111,15 +111,16 @@ pub const Parser = struct {
     fn closeBlock(self: *Parser, word: []const u8, opened: u32) Error!void {
         const t = self.peek();
         if (t.tag != .close or !std.mem.eql(u8, t.lexeme, word))
-            return self.d.fail(t.line, "expected `/{s}` to close the block opened on line {d}{s}", .{ word, opened, try self.found(t) });
+            return self.d.fail(t.line, "expected `/{s}` to close the block opened on line {d}{s}", .{ word, diag.lineOf(opened), try self.found(t) });
         _ = self.advance();
         try self.endLine();
     }
 
     pub fn program(self: *Parser) Error!ast.Program {
-        var uses: std.ArrayList([]const u8) = .empty;
+        var uses: std.ArrayList(ast.Use) = .empty;
         var tasks: std.ArrayList(ast.Task) = .empty;
         var records: std.ArrayList(ast.Record) = .empty;
+        var skills: std.ArrayList(ast.Skill) = .empty;
         var choices: std.ArrayList(ast.Choice) = .empty;
         var kinds: std.ArrayList(ast.Kind) = .empty;
         var foreign: std.ArrayList(ast.Foreign) = .empty;
@@ -134,29 +135,47 @@ pub const Parser = struct {
                 .kw_use => {
                     _ = self.advance();
                     const module = try self.name("a module name");
-                    const libraries = [_][]const u8{ "screen", "clock", "math", "bits", "program" };
-                    for (libraries) |known| {
-                        if (std.mem.eql(u8, module, known)) break;
-                    } else return self.d.fail(t.line, "the `{s}` library is not built yet; `screen`, `clock`, `math`, `bits` and `program` are", .{module});
-                    try uses.append(self.arena, module);
+                    try uses.append(self.arena, .{ .name = module, .line = t.line });
                     try self.endLine();
                 },
                 .kw_task => {
-                    var node = try self.task();
+                    var node = try self.task(null);
                     node.public = public;
                     try tasks.append(self.arena, node);
                 },
                 .kw_foreign => try self.foreignBlock(&foreign),
-                .kw_record => try records.append(self.arena, try self.record()),
-                .kw_choice => try choices.append(self.arena, try self.choice()),
-                .kw_kind => try kinds.append(self.arena, try self.kind()),
-                .kw_skill => return self.d.fail(t.line, "`{s}` is not supported by this compiler yet", .{t.lexeme}),
-                .number, .real_number, .text, .kw_yes, .kw_no, .minus, .lparen => try consts.append(self.arena, try self.constantLine()),
+                .kw_record => {
+                    var node = try self.record();
+                    node.public = public;
+                    try records.append(self.arena, node);
+                },
+                .kw_choice => {
+                    var node = try self.choice();
+                    node.public = public;
+                    try choices.append(self.arena, node);
+                },
+                .kw_kind => {
+                    var node = try self.kind();
+                    node.public = public;
+                    try kinds.append(self.arena, node);
+                },
+                .kw_skill => {
+                    var node = try self.skill();
+                    node.public = public;
+                    try skills.append(self.arena, node);
+                },
+                .number, .real_number, .text, .kw_yes, .kw_no, .minus, .lparen => {
+                    var node = try self.constantLine();
+                    node.public = public;
+                    try consts.append(self.arena, node);
+                },
                 else => {
                     if (self.isWord("gpu") or self.isWord("corner") or self.isWord("dot"))
                         return self.d.fail(t.line, "GPU tasks are not supported by this compiler yet", .{});
                     if (t.tag == .name) {
-                        try consts.append(self.arena, try self.constantLine());
+                        var node = try self.constantLine();
+                        node.public = public;
+                        try consts.append(self.arena, node);
                         continue;
                     }
                     return self.d.fail(t.line, "expected `task`, `record`, `choice`, `kind` or `use`{s}", .{try self.found(t)});
@@ -167,6 +186,7 @@ pub const Parser = struct {
             .uses = uses.items,
             .tasks = tasks.items,
             .records = records.items,
+            .skills = skills.items,
             .choices = choices.items,
             .kinds = kinds.items,
             .foreign = foreign.items,
@@ -271,10 +291,16 @@ pub const Parser = struct {
             if (std.mem.eql(u8, t.lexeme, u))
                 return self.d.fail(t.line, "`{s}` is not supported by this compiler yet", .{u});
         }
+        // `file.Kind`
+        if (self.accept(.dot)) {
+            const inner = try self.name("a kind name");
+            return .{ .name = try std.fmt.allocPrint(self.arena, "{s}.{s}", .{ t.lexeme, inner }), .line = t.line };
+        }
         return .{ .name = t.lexeme, .line = t.line };
     }
 
-    fn task(self: *Parser) Error!ast.Task {
+    /// A task. `owner` is the record it is written in, if it is.
+    fn task(self: *Parser, owner: ?[]const u8) Error!ast.Task {
         const line = self.advance().line;
         const task_name = try self.name("a task name");
         var params: std.ArrayList(ast.Param) = .empty;
@@ -283,18 +309,36 @@ pub const Parser = struct {
                 var mode: ast.Mode = .read;
                 if (self.accept(.kw_change)) mode = .change else if (self.accept(.kw_take)) mode = .take;
                 const param_name = try self.name("a parameter name");
-                _ = try self.expect(.tilde, "`~` and a kind");
-                try params.append(self.arena, .{ .mode = mode, .name = param_name, .type = try self.typeRef() });
+                if (std.mem.eql(u8, param_name, "self")) {
+                    const record_name = owner orelse return self.d.fail(line, "`self` is the value a task inside a record works on", .{});
+                    if (params.items.len != 0) return self.d.fail(line, "`self` comes first", .{});
+                    try params.append(self.arena, .{ .mode = mode, .name = param_name, .type = .{ .name = record_name, .line = line } });
+                } else {
+                    _ = try self.expect(.tilde, "`~` and a kind");
+                    try params.append(self.arena, .{ .mode = mode, .name = param_name, .type = try self.typeRef() });
+                }
                 if (!self.accept(.comma)) break;
             }
             _ = try self.expect(.rbracket, "`]`");
         }
+        if (owner != null and (params.items.len == 0 or !std.mem.eql(u8, params.items[0].name, "self")))
+            return self.d.fail(line, "a task inside a record starts with `self`: `task {s}[self]`", .{task_name});
         var gives: ?ast.TypeRef = null;
         var errs: ?ast.TypeRef = null;
         if (self.accept(.kw_gives)) gives = try self.typeRef();
         if (self.accept(.kw_else)) errs = try self.typeRef();
-        if (self.isWord("with") or self.isWord("per"))
-            return self.d.fail(line, "generic and GPU tasks are not supported by this compiler yet", .{});
+        var generics: std.ArrayList(ast.Generic) = .empty;
+        if (self.isWord("with")) {
+            _ = self.advance();
+            while (true) {
+                const open = try self.name("a name for the kind");
+                if (!self.isWord("that")) return self.d.fail(line, "say what `{s}` can do: `with {s} that orders`", .{ open, open });
+                _ = self.advance();
+                try generics.append(self.arena, .{ .name = open, .skill = try self.skillName(), .line = line });
+                if (!self.accept(.comma)) break;
+            }
+        }
+        if (self.isWord("per")) return self.d.fail(line, "GPU tasks are not supported by this compiler yet", .{});
         try self.endLine();
 
         var needs: std.ArrayList(*ast.Expr) = .empty;
@@ -321,9 +365,56 @@ pub const Parser = struct {
             .errs = errs,
             .needs = needs.items,
             .promises = promises.items,
+            .generics = generics.items,
             .body = body.items,
             .end_line = end_line,
         };
+    }
+
+    /// `Draws` or `file.Draws`.
+    fn skillName(self: *Parser) Error![]const u8 {
+        const first = try self.name("a skill");
+        if (!self.accept(.dot)) return first;
+        return std.fmt.allocPrint(self.arena, "{s}.{s}", .{ first, try self.name("a skill") });
+    }
+
+    /// `skill Draws`, then task lines without bodies, then `/skill`.
+    fn skill(self: *Parser) Error!ast.Skill {
+        const line = self.advance().line;
+        const skill_name = try self.name("a skill name");
+        try self.endLine();
+        var tasks: std.ArrayList(ast.Task) = .empty;
+        while (true) {
+            while (self.accept(.newline)) {}
+            if (self.peek().tag != .kw_task) break;
+            const task_line = self.advance().line;
+            const task_name = try self.name("a task name");
+            var params: std.ArrayList(ast.Param) = .empty;
+            _ = try self.expect(.lbracket, "`[self`");
+            while (self.peek().tag != .rbracket) {
+                var mode: ast.Mode = .read;
+                if (self.accept(.kw_change)) mode = .change else if (self.accept(.kw_take)) mode = .take;
+                const param_name = try self.name("a parameter name");
+                if (params.items.len == 0) {
+                    if (!std.mem.eql(u8, param_name, "self")) return self.d.fail(task_line, "a task of a skill starts with `self`", .{});
+                    try params.append(self.arena, .{ .mode = mode, .name = param_name, .type = .{ .name = skill_name, .line = task_line } });
+                } else {
+                    _ = try self.expect(.tilde, "`~` and a kind");
+                    try params.append(self.arena, .{ .mode = mode, .name = param_name, .type = try self.typeRef() });
+                }
+                if (!self.accept(.comma)) break;
+            }
+            _ = try self.expect(.rbracket, "`]`");
+            if (params.items.len == 0) return self.d.fail(task_line, "a task of a skill starts with `self`", .{});
+            var gives: ?ast.TypeRef = null;
+            var errs: ?ast.TypeRef = null;
+            if (self.accept(.kw_gives)) gives = try self.typeRef();
+            if (self.accept(.kw_else)) errs = try self.typeRef();
+            try self.endLine();
+            try tasks.append(self.arena, .{ .name = task_name, .line = task_line, .params = params.items, .gives = gives, .errs = errs, .needs = &.{}, .promises = &.{}, .body = &.{}, .end_line = task_line });
+        }
+        try self.closeBlock("skill", line);
+        return .{ .name = skill_name, .line = line, .tasks = tasks.items };
     }
 
     fn field(self: *Parser) Error!ast.Field {
@@ -335,7 +426,14 @@ pub const Parser = struct {
     fn record(self: *Parser) Error!ast.Record {
         const line = self.advance().line;
         const record_name = try self.name("a record name");
-        if (self.isWord("has")) return self.d.fail(line, "skills are not supported by this compiler yet", .{});
+        var has: std.ArrayList(ast.Generic) = .empty;
+        if (self.isWord("has")) {
+            _ = self.advance();
+            while (true) {
+                try has.append(self.arena, .{ .name = record_name, .skill = try self.skillName(), .line = line });
+                if (!self.accept(.comma)) break;
+            }
+        }
         try self.endLine();
         var fields: std.ArrayList(ast.Field) = .empty;
         while (true) {
@@ -344,10 +442,22 @@ pub const Parser = struct {
             try fields.append(self.arena, try self.field());
             try self.endLine();
         }
-        if (self.peek().tag == .kw_task)
-            return self.d.fail(self.peek().line, "tasks inside records are not supported by this compiler yet", .{});
+        var tasks: std.ArrayList(ast.Task) = .empty;
+        while (true) {
+            while (self.accept(.newline)) {}
+            const public = self.accept(.kw_public);
+            if (self.peek().tag != .kw_task) {
+                if (public) return self.d.fail(self.peek().line, "expected `task` after `public`", .{});
+                break;
+            }
+            var node = try self.task(record_name);
+            node.public = public;
+            try tasks.append(self.arena, node);
+        }
+        if (self.peek().tag == .name)
+            return self.d.fail(self.peek().line, "the fields of a record come before its tasks", .{});
         try self.closeBlock("record", line);
-        return .{ .name = record_name, .line = line, .fields = fields.items };
+        return .{ .name = record_name, .line = line, .fields = fields.items, .tasks = tasks.items, .has = has.items };
     }
 
     fn choice(self: *Parser) Error!ast.Choice {
@@ -378,12 +488,36 @@ pub const Parser = struct {
         const line = self.advance().line;
         const kind_name = try self.name("a kind name");
         _ = try self.expect(.assign, "`=`");
+        if (self.accept(.kw_task)) return .{ .name = kind_name, .line = line, .shape = try self.shape(kind_name, line) };
         const base = try self.typeRef();
         const low = try self.expr();
         _ = try self.expect(.dotdot, "`..`");
         const high = try self.expr();
         try self.endLine();
         return .{ .name = kind_name, .line = line, .base = base, .low = low, .high = high };
+    }
+
+    /// `task[a ~ whole, b ~ whole] gives truth`: what a task of this kind takes and gives.
+    fn shape(self: *Parser, kind_name: []const u8, line: u32) Error!*const ast.Task {
+        var params: std.ArrayList(ast.Param) = .empty;
+        _ = try self.expect(.lbracket, "`[` and what such a task takes");
+        while (self.peek().tag != .rbracket) {
+            var mode: ast.Mode = .read;
+            if (self.accept(.kw_change)) mode = .change else if (self.accept(.kw_take)) mode = .take;
+            const param_name = try self.name("a parameter name");
+            _ = try self.expect(.tilde, "`~` and a kind");
+            try params.append(self.arena, .{ .mode = mode, .name = param_name, .type = try self.typeRef() });
+            if (!self.accept(.comma)) break;
+        }
+        _ = try self.expect(.rbracket, "`]`");
+        var gives: ?ast.TypeRef = null;
+        var errs: ?ast.TypeRef = null;
+        if (self.accept(.kw_gives)) gives = try self.typeRef();
+        if (self.accept(.kw_else)) errs = try self.typeRef();
+        try self.endLine();
+        const out = try self.arena.create(ast.Task);
+        out.* = .{ .name = kind_name, .line = line, .params = params.items, .gives = gives, .errs = errs, .needs = &.{}, .promises = &.{}, .body = &.{}, .end_line = line };
+        return out;
     }
 
     /// Statements up to a closer or a word that starts the next arm.

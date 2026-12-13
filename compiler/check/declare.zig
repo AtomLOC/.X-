@@ -39,13 +39,54 @@ pub fn declareGlobal(self: *Checker, name: []const u8, line: u32) Error!void {
     try self.globals_folded.put(self.arena, folded, name);
 }
 
+/// Look at names the way the file `module` sees them.
+pub fn enterModule(self: *Checker, module: []const u8) void {
+    self.module = module;
+    self.used = self.uses_of.get(module).?;
+}
+
+/// The full name of something the current file declares.
+pub fn global(self: *Checker, name: []const u8) Error![]const u8 {
+    if (self.module.len == 0) return name;
+    return std.fmt.allocPrint(self.arena, "{s}.{s}", .{ self.module, name });
+}
+
+pub fn typeNamed(self: *Checker, name: []const u8) Error!?*Type {
+    for (self.bound) |b| {
+        if (std.mem.eql(u8, b.name, name)) return b.type;
+    }
+    if (self.types_by_name.get(try self.global(name))) |t| return t;
+    for (types.builtins) |t| {
+        if (std.mem.eql(u8, t.name, name)) return t;
+    }
+    return null;
+}
+
+/// For `file.thing`, where `file` is another file this one uses, the full name
+/// of the thing. Only what is `public` there can be named.
+pub fn member(self: *Checker, module: []const u8, name: []const u8, line: u32) Error!?[]const u8 {
+    if (!self.modules.contains(module)) return null;
+    if (!self.used.contains(module)) return self.d.fail(line, "write `use {s}` at the top of the file", .{module});
+    const full = try std.fmt.allocPrint(self.arena, "{s}.{s}", .{ module, name });
+    if (!self.public_names.contains(full)) {
+        const hidden = self.tasks.contains(full) or self.types_by_name.contains(full) or self.consts.contains(full);
+        if (hidden) return self.d.fail(line, "`{s}` is not `public` in `{s}`", .{ name, module });
+        return self.d.fail(line, "`{s}` has nothing public called `{s}`", .{ module, name });
+    }
+    return full;
+}
+
 pub fn lookupType(self: *Checker, ref: ast.TypeRef) Error!*Type {
     if (ref.row) |row| return self.rowType(try self.lookupType(row.elem), row.len, ref.line);
     if (ref.maybe) |inner| return self.maybeType(try self.lookupType(inner.*), ref.line);
     if (ref.list) |inner| return self.listType(try self.lookupType(inner.*), ref.line);
     if (ref.table) |t| return self.tableType(try self.lookupType(t.key), try self.lookupType(t.value), ref.line);
-    return self.types_by_name.get(ref.name) orelse
-        self.d.fail(ref.line, "there is no kind called `{s}`", .{ref.name});
+    if (std.mem.findScalar(u8, ref.name, '.')) |dot| {
+        if (try self.member(ref.name[0..dot], ref.name[dot + 1 ..], ref.line)) |full| {
+            if (self.types_by_name.get(full)) |t| return t;
+        }
+    } else if (try self.typeNamed(ref.name)) |t| return t;
+    return self.d.fail(ref.line, "there is no kind called `{s}`", .{ref.name});
 }
 
 /// There is one type for each length and item kind, so rows compare by pointer.
@@ -122,16 +163,25 @@ pub fn tableType(self: *Checker, key: *Type, value: *Type, line: u32) Error!*Typ
     return t;
 }
 
-pub fn declare(self: *Checker, program: ast.Program) Error!void {
+pub fn declare(self: *Checker, files: []const ast.Program) Error!void {
     for (types.builtins) |t| {
         try self.declareGlobal(t.name, 0);
         try self.types_by_name.put(self.arena, t.name, t);
     }
-    for (program.uses) |module| try self.used.put(self.arena, module, {});
+    for (files) |file| {
+        if (file.module.len != 0) try self.modules.put(self.arena, file.module, {});
+    }
+    for (files) |file| {
+        const used = try self.arena.create(std.StringHashMapUnmanaged(void));
+        used.* = .empty;
+        for (file.uses) |u| try used.put(self.arena, u.name, {});
+        try self.uses_of.put(self.arena, file.module, used);
+    }
 
     // Fixed values first, so limits can be written with them.
-    for (program.consts) |k| {
-        try self.declareGlobal(k.name, k.line);
+    for (files) |program| for (program.consts) |k| {
+        self.enterModule(program.module);
+        const full = try named(self, k.name, k.line, k.public);
         const t: ?*Type = if (k.type) |ref| try self.lookupType(ref) else null;
         var value: *const ast.Expr = k.value;
         if (try self.constant(k.value)) |n| {
@@ -159,11 +209,19 @@ pub fn declare(self: *Checker, program: ast.Program) Error!void {
             };
             if (!ok) return self.d.fail(k.line, "`{s}` must be a number, a text without braces, `yes` or `no`, of the kind it states", .{k.name});
         }
-        try self.consts.put(self.arena, k.name, .{ .value = value, .type = t });
-    }
+        try self.consts.put(self.arena, full, .{ .value = value, .type = t });
+    };
 
-    for (program.kinds) |k| {
-        try self.declareGlobal(k.name, k.line);
+    for (files) |program| for (program.kinds) |k| {
+        self.enterModule(program.module);
+        const full = try named(self, k.name, k.line, k.public);
+        if (k.shape != null) {
+            // What it takes is filled in once every kind has a name.
+            const t = try self.arena.create(Type);
+            t.* = .{ .tag = .task, .name = full, .line = k.line };
+            try self.types_by_name.put(self.arena, full, t);
+            continue;
+        }
         const base = try self.lookupType(k.base);
         if (base.tag != .int) return self.d.fail(k.line, "a limited kind must be cut from a whole or natural kind", .{});
         const low = try self.constant(k.low) orelse return self.d.fail(k.line, "a limit must be a fixed number", .{});
@@ -171,28 +229,33 @@ pub fn declare(self: *Checker, program: ast.Program) Error!void {
         if (low > high) return self.d.fail(k.line, "the lower limit is above the upper limit", .{});
         if (low < base.low or high > base.high) return self.d.fail(k.line, "these limits do not fit in `{s}`", .{base.name});
         const t = try self.arena.create(Type);
-        t.* = .{ .tag = .limited, .name = k.name, .line = k.line, .bits = base.bits, .signed = base.signed, .low = low, .high = high, .base = base };
-        try self.types_by_name.put(self.arena, k.name, t);
+        t.* = .{ .tag = .limited, .name = full, .line = k.line, .bits = base.bits, .signed = base.signed, .low = low, .high = high, .base = base };
+        try self.types_by_name.put(self.arena, full, t);
+    };
+    for (files) |program| {
+        self.enterModule(program.module);
+        for (program.records) |r| {
+            const full = try named(self, r.name, r.line, r.public);
+            const t = try self.arena.create(Type);
+            t.* = .{ .tag = .record, .name = full, .line = r.line, .layout = .waiting };
+            try self.types_by_name.put(self.arena, full, t);
+        }
+        for (program.choices) |c| {
+            const full = try named(self, c.name, c.line, c.public);
+            const t = try self.arena.create(Type);
+            t.* = .{ .tag = .choice, .name = full, .line = c.line, .layout = .waiting };
+            try self.types_by_name.put(self.arena, full, t);
+        }
     }
-    for (program.records) |r| {
-        try self.declareGlobal(r.name, r.line);
-        const t = try self.arena.create(Type);
-        t.* = .{ .tag = .record, .name = r.name, .line = r.line, .layout = .waiting };
-        try self.types_by_name.put(self.arena, r.name, t);
-    }
-    for (program.choices) |c| {
-        try self.declareGlobal(c.name, c.line);
-        const t = try self.arena.create(Type);
-        t.* = .{ .tag = .choice, .name = c.name, .line = c.line, .layout = .waiting };
-        try self.types_by_name.put(self.arena, c.name, t);
-    }
-    for (program.records) |r| {
-        const t = self.types_by_name.get(r.name).?;
+    for (files) |program| for (program.records) |r| {
+        self.enterModule(program.module);
+        const t = self.types_by_name.get(try self.global(r.name)).?;
         if (r.fields.len == 0) return self.d.fail(r.line, "a record needs at least one field", .{});
         t.fields = try self.declareFields(r.fields);
-    }
-    for (program.choices) |c| {
-        const t = self.types_by_name.get(c.name).?;
+    };
+    for (files) |program| for (program.choices) |c| {
+        self.enterModule(program.module);
+        const t = self.types_by_name.get(try self.global(c.name)).?;
         if (c.variants.len == 0) return self.d.fail(c.line, "a choice needs at least one case", .{});
         const variants = try self.arena.alloc(types.Variant, c.variants.len);
         for (c.variants, variants, 0..) |v, *out, i| {
@@ -202,31 +265,72 @@ pub fn declare(self: *Checker, program: ast.Program) Error!void {
             out.* = .{ .name = v.name, .fields = try self.declareFields(v.fields) };
         }
         t.variants = variants;
+    };
+    for (files) |program| {
+        self.enterModule(program.module);
+        for (program.records) |r| try self.layout(self.types_by_name.get(try self.global(r.name)).?, 0);
+        for (program.choices) |c| try self.layout(self.types_by_name.get(try self.global(c.name)).?, 0);
     }
-    for (program.records) |r| try self.layout(self.types_by_name.get(r.name).?, 0);
-    for (program.choices) |c| try self.layout(self.types_by_name.get(c.name).?, 0);
     self.laid_out = true;
     for (self.rows.items) |t| try self.layout(t, 0);
     for (self.maybes.items) |t| try self.layout(t, 0);
     for (self.entries.items) |t| try self.layout(t, 0);
 
-    for (program.tasks, 0..) |node, i| {
-        try self.declareGlobal(node.name, node.line);
+    for (files) |program| for (program.kinds) |k| {
+        const shape = k.shape orelse continue;
+        self.enterModule(program.module);
+        const params = try self.arena.alloc(ParamInfo, shape.params.len);
+        for (shape.params, params) |p, *out| out.* = .{ .mode = p.mode, .name = p.name, .type = try self.lookupType(p.type) };
         const info = try self.arena.create(TaskInfo);
-        const params = try self.arena.alloc(ParamInfo, node.params.len);
-        for (node.params, params) |p, *out| out.* = .{ .mode = p.mode, .name = p.name, .type = try self.lookupType(p.type) };
         info.* = .{
-            .index = @intCast(i),
-            .node = node,
+            .index = 0,
+            .module = program.module,
+            .node = shape.*,
             .params = params,
-            .gives = if (node.gives) |g| try self.lookupType(g) else null,
-            .errs = if (node.errs) |e| try self.lookupType(e) else null,
+            .gives = if (shape.gives) |g| try self.lookupType(g) else null,
+            .errs = if (shape.errs) |e| try self.lookupType(e) else null,
         };
-        try self.tasks.put(self.arena, node.name, info);
+        self.types_by_name.get(try self.global(k.name)).?.shape = info;
+    };
+
+    for (files) |program| for (program.skills) |s| {
+        self.enterModule(program.module);
+        const full = try named(self, s.name, s.line, s.public);
+        try self.skills.put(self.arena, full, .{ .node = s, .module = program.module });
+    };
+
+    for (files) |program| {
+        self.enterModule(program.module);
+        for (program.tasks) |node| try declareTask(self, node);
+        // Tasks inside records are ordinary tasks named `Record.task`.
+        for (program.records) |r| {
+            const t = self.types_by_name.get(try self.global(r.name)).?;
+            for (r.tasks) |method| {
+                for (t.fields) |field| {
+                    if (std.ascii.eqlIgnoreCase(field.name, method.name))
+                        return self.d.fail(method.line, "`{s}` is already a field of `{s}`", .{ method.name, r.name });
+                }
+                for (program.tasks) |other| {
+                    if (std.mem.eql(u8, other.name, method.name))
+                        return self.d.fail(method.line, "`{s}` is also a task of its own, so `{s}[x]` would be unclear", .{ method.name, method.name });
+                }
+                if ((try self.typeNamed(method.name)) != null or std.mem.eql(u8, method.name, "some"))
+                    return self.d.fail(method.line, "`{s}` cannot name a task", .{method.name});
+                var node = method;
+                node.name = try std.fmt.allocPrint(self.arena, "{s}.{s}", .{ r.name, method.name });
+                try declareTask(self, node);
+            }
+        }
     }
 
-    for (program.foreign) |node| {
-        try self.declareGlobal(node.name, node.line);
+    for (files) |program| {
+        self.enterModule(program.module);
+        for (program.records) |r| try self.checkSkills(r);
+    }
+
+    for (files) |program| for (program.foreign) |node| {
+        self.enterModule(program.module);
+        const full = try named(self, node.name, node.line, false);
         const info = try self.arena.create(ForeignInfo);
         const params = try self.arena.alloc(ParamInfo, node.params.len);
         for (node.params, params) |p, *out| {
@@ -245,8 +349,46 @@ pub fn declare(self: *Checker, program: ast.Program) Error!void {
                 return self.d.fail(node.line, "a foreign task gives back a plain number, `truth` or `text`", .{});
         }
         info.* = .{ .node = node, .params = params, .gives = gives };
-        try self.foreign.put(self.arena, node.name, info);
+        try self.foreign.put(self.arena, full, info);
+    };
+}
+
+fn declareTask(self: *Checker, node: ast.Task) Error!void {
+    const full = try named(self, node.name, node.line, node.public);
+    const info = try self.arena.create(TaskInfo);
+    if (node.generics.len != 0) {
+        for (node.generics, 0..) |g, i| {
+            if ((try self.typeNamed(g.name)) != null) return self.d.fail(g.line, "`{s}` is already a kind", .{g.name});
+            for (node.generics[0..i]) |earlier| {
+                if (std.mem.eql(u8, earlier.name, g.name)) return self.d.fail(g.line, "`{s}` is listed twice", .{g.name});
+            }
+        }
+        info.* = .{ .index = 0, .module = self.module, .node = node, .params = &.{}, .gives = null, .errs = null, .generic = true };
+        try self.tasks.put(self.arena, full, info);
+        return;
     }
+    const params = try self.arena.alloc(ParamInfo, node.params.len);
+    for (node.params, params) |p, *out| out.* = .{ .mode = p.mode, .name = p.name, .type = try self.lookupType(p.type) };
+    info.* = .{
+        .index = @intCast(self.funcs.items.len),
+        .module = self.module,
+        .node = node,
+        .params = params,
+        .gives = if (node.gives) |g| try self.lookupType(g) else null,
+        .errs = if (node.errs) |e| try self.lookupType(e) else null,
+    };
+    try self.tasks.put(self.arena, full, info);
+    try self.all_tasks.append(self.arena, info);
+    try self.funcs.append(self.arena, undefined);
+}
+
+/// Declare `name` in the current file, and give its full name.
+fn named(self: *Checker, name: []const u8, line: u32, public: bool) Error![]const u8 {
+    if (self.modules.contains(name)) return self.d.fail(line, "`{s}` is the name of a file that is used", .{name});
+    const full = try self.global(name);
+    try self.declareGlobal(full, line);
+    if (public) try self.public_names.put(self.arena, full, {});
+    return full;
 }
 
 pub fn declareFields(self: *Checker, fields: []const ast.Field) Error![]types.Field {

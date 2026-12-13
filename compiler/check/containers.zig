@@ -152,9 +152,9 @@ const Helper = struct { function: Function = .{}, previous: *Function, index: u3
 /// The number of the helper called `key`, and whether it still has to be written.
 fn helperIndex(self: *Checker, key: []const u8) Error!struct { index: u32, missing: bool } {
     if (self.helpers.get(key)) |index| return .{ .index = index, .missing = false };
-    const index: u32 = self.helper_base + @as(u32, @intCast(self.helper_funcs.items.len));
+    const index: u32 = @intCast(self.funcs.items.len);
     try self.helpers.put(self.arena, key, index);
-    try self.helper_funcs.append(self.arena, undefined);
+    try self.funcs.append(self.arena, undefined);
     return .{ .index = index, .missing = true };
 }
 
@@ -168,7 +168,8 @@ fn open(self: *Checker, h: *Helper, words: u32) Error!void {
 
 fn close(self: *Checker, h: *Helper) Error!void {
     try self.emit(.{ .op = .ret, .imm = 0 });
-    self.helper_funcs.items[h.index - self.helper_base] = try self.finish();
+    const made = try self.finish();
+    self.funcs.items[h.index] = made;
     self.f = h.previous;
 }
 

@@ -1,0 +1,4 @@
+use part_private
+public task one[] gives whole
+    give part_private.open[]
+/task

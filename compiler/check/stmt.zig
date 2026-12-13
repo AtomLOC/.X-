@@ -76,7 +76,7 @@ pub fn writeResult(self: *Checker, v: Value) Error!void {
 
 /// The value of `give` or `fail`: an owned local moves out without saying so.
 pub fn outgoing(self: *Checker, e: *const ast.Expr, want: *Type) Error!Value {
-    if (e.data == .name or e.data == .field or e.data == .index) {
+    if (want.tag != .task and (e.data == .name or e.data == .field or e.data == .index)) {
         if (try self.place(e)) |p| {
             if (p.type.holds and !(e.data == .name and self.f.locals.items[p.local].owned()))
                 return self.d.fail(e.line, "this value is borrowed or part of another; write `copy` to give back your own", .{});
@@ -305,7 +305,7 @@ pub fn openLoop(self: *Checker, stop_label: i64, skip_label: i64) Error!Loop {
 pub fn checkLoopMoves(self: *Checker, entry: []const u32, state: []const u32, line: u32) Error!void {
     for (entry, state, 0..) |before, after, i| {
         if (before == 0 and after != 0)
-            return self.d.fail(after, "`{s}` is moved inside the loop on line {d}, so the next round would use it again", .{ self.f.locals.items[i].name, line });
+            return self.d.fail(after, "`{s}` is moved inside the loop on line {d}, so the next round would use it again", .{ self.f.locals.items[i].name, diag.lineOf(line) });
     }
 }
 
@@ -559,8 +559,8 @@ pub fn attemptMaybe(self: *Checker, a: anytype, line: u32) Error!bool {
 }
 
 pub fn attemptStatement(self: *Checker, a: anytype, line: u32) Error!bool {
-    const failing = a.source.data == .call and switch (try self.callee(a.source.data.call.target)) {
-        .task => |t| t.errs != null,
+    const failing = a.source.data == .call and switch (try self.callee(a.source.data.call.target, a.source.data.call.args)) {
+        .task => |bound| bound.info.errs != null,
         else => false,
     };
     if (!failing) return self.attemptMaybe(a, line);
@@ -631,7 +631,7 @@ pub fn bindStatement(self: *Checker, is_check: bool, source: *const ast.Expr, de
         if (r.task.gives) |gives| produced = try self.take(gives, r.call.buffer);
     } else if (source.data == .call) {
         const c = source.data.call;
-        switch (try self.callee(c.target)) {
+        switch (try self.callee(c.target, c.args)) {
             .library => |l| {
                 produced = try self.libraryTask(l.name, l.task, c.args, line);
                 if (produced == null) {
@@ -644,13 +644,14 @@ pub fn bindStatement(self: *Checker, is_check: bool, source: *const ast.Expr, de
                 _ = try self.callForeign(t, c.args, line);
                 return;
             },
-            .task => |t| {
+            .task => |bound| {
+                const t = bound.info;
                 if (t.errs != null) return self.d.fail(line, "`{s}` can fail; use `check` or `attempt`", .{t.node.name});
                 if (t.gives) |gives| {
-                    const r = try self.invoke(t, c.args, line);
+                    const r = try self.invoke(bound, line);
                     produced = try self.take(gives, r.buffer);
                 } else {
-                    _ = try self.invoke(t, c.args, line);
+                    _ = try self.invoke(bound, line);
                     if (dest != null) return self.d.fail(line, "`{s}` gives nothing back", .{t.node.name});
                     return;
                 }

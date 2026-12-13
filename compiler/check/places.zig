@@ -56,10 +56,11 @@ pub fn addLocal(self: *Checker, name: []const u8, t: *Type, how: How, line: u32)
         if (std.ascii.eqlIgnoreCase(local.name, name))
             return self.d.fail(line, "`{s}` and `{s}` differ only by case", .{ name, local.name });
     }
-    if (self.tasks.contains(name) or self.types_by_name.contains(name) or self.foreign.contains(name) or self.consts.contains(name))
+    const full = try self.global(name);
+    if (self.tasks.contains(full) or (try self.typeNamed(name)) != null or self.foreign.contains(full) or self.consts.contains(full))
         return self.d.fail(line, "`{s}` is already the name of a task, kind or fixed value", .{name});
     if (self.used.contains(name))
-        return self.d.fail(line, "`{s}` is the name of a library", .{name});
+        return self.d.fail(line, "`{s}` is the name of a library or a file", .{name});
     if (std.mem.eql(u8, name, "some"))
         return self.d.fail(line, "`some` makes a `maybe`, so it cannot name a value", .{});
     const slot = try self.slots(t.words);
@@ -93,7 +94,7 @@ pub fn borrowPlace(self: *Checker, p: Place) Error!Value {
 pub fn usable(self: *Checker, i: u32, line: u32) Error!Local {
     const local = self.f.locals.items[i];
     if (local.moved != 0)
-        return self.d.fail(line, "`{s}` was moved on line {d} and cannot be used any more", .{ local.name, local.moved });
+        return self.d.fail(line, "`{s}` was moved on line {d} and cannot be used any more", .{ local.name, diag.lineOf(local.moved) });
     return local;
 }
 
@@ -102,14 +103,20 @@ pub fn place(self: *Checker, e: *const ast.Expr) Error!?Place {
     switch (e.data) {
         .name => |name| {
             const i = self.find(name) orelse {
-                if (self.tasks.contains(name)) return self.d.fail(e.line, "`{s}` is a task; call it with `{s}[...]`", .{ name, name });
+                // A fixed value is a value, but it is stored nowhere.
+                if (self.consts.contains(try self.global(name))) return null;
+                if (self.tasks.contains(try self.global(name))) return self.d.fail(e.line, "`{s}` is a task; call it with `{s}[...]`", .{ name, name });
                 return self.d.fail(e.line, "there is nothing called `{s}` here", .{name});
             };
             const local = try self.usable(i, e.line);
             return .{ .indirect = local.how == .change_param, .slot = local.slot, .offset = 0, .type = local.type, .local = i };
         },
         .field => |f| {
-            if (f.base.data == .name and self.find(f.base.data.name) == null and self.types_by_name.contains(f.base.data.name)) return null;
+            // `Choice.case`, `file.thing` and `file.Choice.case` name no storage.
+            if (f.base.data == .name and self.find(f.base.data.name) == null and
+                ((try self.typeNamed(f.base.data.name)) != null or self.modules.contains(f.base.data.name))) return null;
+            if (f.base.data == .field and f.base.data.field.base.data == .name and
+                self.find(f.base.data.field.base.data.name) == null and self.modules.contains(f.base.data.field.base.data.name)) return null;
             var base = try self.place(f.base) orelse return null;
             // `.size` of anything but a record is worked out, not stored.
             if (base.type.tag != .record and std.mem.eql(u8, f.name, "size")) return null;
@@ -251,9 +258,18 @@ pub fn constant(self: *Checker, e: *const ast.Expr) Error!?i128 {
     switch (e.data) {
         .number => |n| return n,
         // A fixed whole number used by name.
+        .field => |f| {
+            if (f.base.data != .name or self.find(f.base.data.name) != null or !self.modules.contains(f.base.data.name)) return null;
+            const full = try self.member(f.base.data.name, f.name, e.line) orelse return null;
+            const k = self.consts.get(full) orelse return null;
+            return switch (k.value.data) {
+                .real, .text, .truth => null,
+                else => try self.constant(k.value),
+            };
+        },
         .name => |name| {
             if (self.find(name) != null) return null;
-            const k = self.consts.get(name) orelse return null;
+            const k = self.consts.get(try self.global(name)) orelse return null;
             return switch (k.value.data) {
                 .real, .text, .truth => null,
                 else => try self.constant(k.value),

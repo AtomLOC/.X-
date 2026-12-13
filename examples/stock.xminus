@@ -1,0 +1,71 @@
+\\ The things a shop holds. `inventory.xminus` uses this file.
+use screen
+
+public skill Listed
+    task line[self] gives text
+    task worth[self] gives whole
+/skill
+
+public record Item has Listed
+    name ~ text
+    price ~ whole
+    count ~ whole
+
+    task line[self] gives text
+        "{self.count} x {self.name} at {self.price}" -> new s
+        give s
+    /task
+
+    task worth[self] gives whole
+        give self.price * self.count
+    /task
+
+    public task sell[change self, amount ~ whole] else Short
+        when amount > self.count
+            fail Short.only[self.count]
+        /when
+        self.count - amount -> self.count
+    /task
+/record
+
+public choice Short
+    only[left ~ whole]
+/choice
+
+public kind Order = task[a ~ Item, b ~ Item] gives truth
+
+public task by_worth[a ~ Item, b ~ Item] gives truth
+    give a.worth[] > b.worth[]
+/task
+
+public task by_name[a ~ Item, b ~ Item] gives truth
+    give a.name < b.name
+/task
+
+public task put_in_order[change items ~ list of Item, before ~ Order]
+    each i in 1 upto items.size
+        i -> flex at
+        during at > 0 and before[items#at, items#(at - 1)]
+            copy items#at -> new held
+            copy items#(at - 1) -> items#at
+            copy held -> items#(at - 1)
+            at - 1 -> at
+        /during
+    /each
+/task
+
+\\ Written once, for anything that can be listed.
+public task show[things ~ list of T] with T that Listed
+    each thing in things
+        thing.line[] -> new s
+        screen.say[s]
+    /each
+/task
+
+public task total[things ~ list of T] gives whole with T that Listed
+    0 -> flex sum
+    each thing in things
+        sum + thing.worth[] -> sum
+    /each
+    give sum
+/task

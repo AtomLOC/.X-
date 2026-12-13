@@ -1,0 +1,11 @@
+\\ A halt names the file it happened in, not the one being built.
+\\ > start
+\\ ! part_halts.xminus:3:
+\\ exit 70
+use screen
+use part_halts
+
+task main
+    screen.say["start"]
+    screen.say["{part_halts.boom[2]}"]
+/task
