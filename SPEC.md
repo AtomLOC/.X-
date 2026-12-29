@@ -619,31 +619,58 @@ removed, a comparison and its branch become one step, the busiest values are kep
 registers, and division by a fixed number is done with multiplication. It never removes a
 safety check. `--no-optimize` turns it off.
 
-**Speed and memory.** The programs in `bench/`, timed on 12 December 2026 on one machine:
-total run time, best of seven, and peak working set. The Rust versions were written the
-same way and built with 1.99.1, `opt-level=3` and overflow checks on.
+**Speed and memory.** The programs in `bench/` are timed against the same programs written
+in Rust, C++, Zig and Blood (`bench/compare.ps1`, with the rival versions in `bench/rivals/`).
+Each column is total run time, best of seven, including process start. Every build keeps its
+checks on (overflow, index and non-finite real), and every build must print the same result.
+Timed on 29 December 2026 on an Intel Core 7 350 with Rust 1.101.0, Zig 0.17.0, clang 23.1.5
+and Blood 0.0.26. Timings on this machine move by about ten percent between runs, so read the
+table for the order of the results, not the last digit.
 
-| Program | Work | X- | Rust | X- memory | Rust memory |
-|---|---|---|---|---|---|
-| `fib` | recursive calls | 50 ms | 38 ms | 3.1 MB | 4.1 MB |
-| `loop` | 400 million checked additions | 256 ms | 248 ms | 3.1 MB | 4.1 MB |
-| `collatz` | branches and halving | 618 ms | 532 ms | 3.1 MB | 4.1 MB |
-| `records` | 30 million calls changing a record | 98 ms | 90 ms | 3.1 MB | 4.1 MB |
-| `texts` | a million short-lived texts | 37 ms | 77 ms | 3.1 MB | 4.1 MB |
-| `reals` | 26 million steps of decimal arithmetic | 76 ms | 59 ms | 3.1 MB | 4.1 MB |
-| `lists` | a million items grown, read 40 million times, sorted | 83 ms | 74 ms | 12.1 MB | 12.7 MB |
-| `tables` | 500,000 keys added, 5 million lookups and reads | 51 ms | 182 ms | 14.7 MB | 30.3 MB |
+| Program | Work | X- | Rust | C++ | Zig | Blood |
+|---|---|---:|---:|---:|---:|---:|
+| `fib` | recursive calls | 26.6 ms | 37.3 ms | 35.5 ms | 35.5 ms | 36.3 ms |
+| `loop` | 400 million checked additions | 149.7 ms | 242.3 ms | 251.2 ms | 267.8 ms | 244.4 ms |
+| `collatz` | branches and halving | 562.6 ms | 554.5 ms | 549.4 ms | 554.4 ms | 557.0 ms |
+| `records` | 30 million calls changing a record | 90.4 ms | 90.5 ms | 97.5 ms | 95.3 ms | 95.5 ms |
+| `texts` | a million short-lived texts | 14.2 ms | 71.9 ms | 16.6 ms | 83.5 ms | 19.8 ms |
+| `reals` | 26 million steps of decimal arithmetic | 65.2 ms | 67.0 ms | 68.6 ms | 66.9 ms | 71.5 ms |
+| `lists` | a million items grown, read 40 million times, sorted | 47.4 ms | 51.7 ms | 101.2 ms | 126.1 ms | 100.5 ms |
+| `tables` | 500,000 keys added, 5 million lookups and reads | 27.2 ms | 192.0 ms | 256.2 ms | 114.5 ms | 40.9 ms |
 
-The `tables` figures are not a like-for-like win: Rust's standard table uses a seeded hash
-that resists chosen keys, and X-'s simpler one does not. About 3.1 MB is what an empty
-program takes on the test machine, so the smaller programs are as small as they can be.
+Peak working set, in MB: X- 3.1 on the first six programs, 19.3 for `lists` and 14.7 for
+`tables`; Rust 4.1, 12.7 and 30.4; C++ 3.7, 15.7 and 34.4; Zig 4.1, 19.4 and 30.1; Blood 4.1,
+19.9 and 21.2. About 3.1 MB is what an empty program takes on the test machine.
+
+X- is the fastest of the five on seven of the eight programs. The exception is `collatz`, where
+C++ is about 2 percent ahead of X-, and all four compilers are within a few percent of each
+other. Its loop is limited by the unpredictable branch on each step's parity and by the chain
+of dependent steps, so a version with the branch removed did not help in a measurement. `records`
+ties Rust (90.4 and 90.5 ms), and `reals` is within about 3 percent of every rival; in an earlier
+run Zig was 1 percent ahead there. The `lists` win costs memory: its sort uses a second buffer,
+so X- peaks at 19.3 MB where Rust peaks at 12.7 MB. The `tables` result is not a like-for-like
+win: Rust's standard table uses a seeded hash that resists chosen keys, and X-'s simpler one
+does not.
+The Rust, C++ and Zig `reals` programs check every real result as X- does; before that they
+checked only the stored ones, which made them look faster than they were.
+
+The gaps have known causes. A call passes its values and its result through memory. Every
+element access checks that the list exists and that the index is in range. Signed division by
+a constant takes a longer sequence unless the compiler can see that the number is never below
+zero. It can for a name whose every value is zero or more: a counter from zero, a sum or
+product of such numbers, or such a number divided by a positive one.
 
 How it gets there: short texts that are given back are kept and reused; a list of numbers
-is sorted where it is, a byte at a time; a table's index takes four bytes a bucket; loops
-start on 16-byte boundaries; and a sum of decimals is checked for an infinite result once,
-at the step where any earlier one would still show. Short tasks are copied into the places
-that call them, a task that calls itself two levels deep, and only the variables that are
-not in registers take room on the stack. `--no-optimize` does none of this.
+is sorted where it is, a byte at a time, and short runs are put in order by insertion; a
+table's index takes four bytes a bucket; loops start on 16-byte boundaries; a sum of decimals
+is checked for an infinite result once, at the step where any earlier one would still show;
+a number that is never below zero divides and takes remainders without the sign correction;
+a loop counter that stops before a number divides by a constant with a shorter multiplication
+that is exact for every counter value below the end; a loop from zero up to a list's size reads its items without a range check while the body
+leaves the list alone; an index read or written straight away is one instruction; and wrapping
+arithmetic is done in place. Short tasks are copied into the places that call them, a task
+that calls itself two levels deep, and only the variables that are not in registers take room
+on the stack. `--no-optimize` does none of this.
 
 These programs cannot show how X- does on large arrays, where Rust can process several
 items per instruction. A task with more than 8192 values is left unoptimised.

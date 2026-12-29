@@ -1,0 +1,23 @@
+namespace bench_lists
+
+// The same program as bench/lists.xminus.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let xs: Vec<i64> = Vec.new()
+    let seed: i64 = 1
+    for _i in 0..1000000 {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        xs.push(seed)
+    }
+    let total: i64 = 0
+    for _pass in 0..20 {
+        for i in 0..xs.len() {
+            total = total + xs[i] % 1000
+            xs[i] = xs[i] + 1
+        }
+        for x in xs {
+            total = total + x % 7
+        }
+    }
+    xs.sort()
+    std.sys.Stdio.write_out("${total} ${xs[0]} ${xs[xs.len() - 1]}\n")?
+}

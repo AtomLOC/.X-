@@ -1,0 +1,10 @@
+namespace bench_fib
+
+// The same program as bench/fib.xminus.
+fn fib_rec(n: i64) -> i64 {
+    if n < 2 { n } else { fib_rec(n - 1) + fib_rec(n - 2) }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${fib_rec(35)}\n")?
+}

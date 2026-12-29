@@ -1,0 +1,5 @@
+Package {
+    name: "bench_collatz"
+    version: "0.1.0"
+    entry: "bench_collatz.main"
+}

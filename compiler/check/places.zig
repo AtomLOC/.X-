@@ -135,6 +135,14 @@ pub fn place(self: *Checker, e: *const ast.Expr) Error!?Place {
     }
 }
 
+/// Whether `at` is a counter that its loop keeps below the size of the list at `list`.
+fn staysBelow(self: *Checker, list: u32, at: *const ast.Expr) bool {
+    if (at.data != .name) return false;
+    const i = self.find(at.data.name) orelse return false;
+    const bound = self.f.locals.items[i].below orelse return false;
+    return bound == list;
+}
+
 /// The place of one item of a row. Outside the row is a compile error when the
 /// number is fixed, and a halt when it is only known while running.
 pub fn item(self: *Checker, base: Place, at: *const ast.Expr, line: u32, make: bool) Error!Place {
@@ -154,7 +162,7 @@ pub fn item(self: *Checker, base: Place, at: *const ast.Expr, line: u32, make: b
         out.indirect = true;
         out.offset = 0;
         out.type = if (table) base.type.entry.?.fields[1].type else base.type.elem.?;
-        out.slot = if (table) try self.tableItem(base, key, make, line) else try self.listItem(base, key.slot, line);
+        out.slot = if (table) try self.tableItem(base, key, make, line) else try self.listItem(base, key.slot, !table and staysBelow(self, base.local, at), line);
         return out;
     }
     if (base.type.tag != .row) return self.d.fail(line, "`#` needs a row, list or table, not `{s}`", .{base.type.name});

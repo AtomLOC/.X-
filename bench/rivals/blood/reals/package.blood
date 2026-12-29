@@ -1,0 +1,5 @@
+Package {
+    name: "bench_reals"
+    version: "0.1.0"
+    entry: "bench_reals.main"
+}

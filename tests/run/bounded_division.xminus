@@ -1,0 +1,82 @@
+\\ Division of a loop counter by a constant. The counter of a loop with a number as its
+\\ end never reaches that end, so the division uses a shorter multiplication. Each
+\\ answer below must be the one plain division gives.
+\\ > 71428071429 2999997
+\\ > 4950000 49950000
+\\ > 0 0
+\\ > 0 1
+\\ > 0
+\\ > 1
+\\ > 2
+\\ > 3
+\\ > 0
+\\ > 1990
+\\ > 0
+\\ > 1
+\\ > 2
+\\ > -1
+\\ > -1
+\\ > 0
+\\ > 0
+\\ > 0
+\\ > 1
+\\ > 71071
+use screen
+
+task main
+    \\ Quotient and remainder by 7 for 1000000 counts, from zero.
+    0 -> flex quot
+    0 -> flex rem
+    each i in 0 upto 1000000
+        quot + i / 7 -> quot
+        rem + i mod 7 -> rem
+    /each
+    screen.say["{quot} {rem}"]
+
+    \\ An inclusive end: the counter stops at 99999 and never passes it.
+    0 -> flex q2
+    0 -> flex r2
+    each i in 0 thru 99999
+        q2 + i / 1000 -> q2
+        r2 + i mod 1000 -> r2
+    /each
+    screen.say["{q2} {r2}"]
+
+    \\ A counter with an inclusive end of one.
+    each i in 0 thru 1
+        i / 3 -> new a
+        i mod 1000 -> new b
+        screen.say["{a} {b}"]
+    /each
+
+    \\ The same name again, with a different end.
+    each i in 0 upto 5
+        i mod 4 -> new m
+        screen.say["{m}"]
+    /each
+
+    0 -> flex s
+    each i in 0 upto 500
+        s + i mod 9 -> s
+    /each
+    screen.say["{s}"]
+
+    \\ A divisor larger than 32 bits.
+    each i in 0 upto 3
+        i mod 4294967311 -> new big
+        screen.say["{big}"]
+    /each
+
+    \\ A counter that starts below zero keeps its sign, whatever its end.
+    each i in -3 upto 3
+        i / 2 -> new h
+        screen.say["{h}"]
+    /each
+
+    \\ A sum of counter plus one is not a plain counter, so it has no end to use.
+    0 -> flex t
+    each i in 0 upto 1000
+        t + (i + 1) / 7 -> t
+    /each
+    screen.say["{t}"]
+/task

@@ -317,6 +317,86 @@ pub fn loopBody(self: *Checker, loop: *Loop, body: []const ast.Stmt, line: u32) 
     return left;
 }
 
+/// Whether `e` may change the list called `name`. Only reading its size, or one of
+/// its items (`name#i`, also as the target of an assignment), is known not to.
+/// Any other use of the name counts as a change, so this errs on the side of a check.
+fn exprChanges(e: *const ast.Expr, name: []const u8) bool {
+    return switch (e.data) {
+        .number, .real, .none, .truth => false,
+        .name => |n| std.mem.eql(u8, n, name),
+        .field => |f| if (f.base.data == .name and std.mem.eql(u8, f.base.data.name, name))
+            !std.mem.eql(u8, f.name, "size")
+        else
+            exprChanges(f.base, name),
+        .index => |x| if (x.base.data == .name and std.mem.eql(u8, x.base.data.name, name))
+            exprChanges(x.at, name)
+        else
+            exprChanges(x.base, name) or exprChanges(x.at, name),
+        .list => |items| anyChanges(items, name),
+        .text => |parts| {
+            for (parts) |part| {
+                if (part == .value and exprChanges(part.value, name)) return true;
+            }
+            return false;
+        },
+        .fill => |f| exprChanges(f.value, name),
+        .call => |c| {
+            if (exprChanges(c.target, name)) return true;
+            for (c.args) |arg| {
+                if (exprChanges(arg.value, name)) return true;
+            }
+            return false;
+        },
+        .unary => |u| exprChanges(u.value, name),
+        .binary => |b| exprChanges(b.left, name) or exprChanges(b.right, name),
+    };
+}
+
+fn anyChanges(list: []const *ast.Expr, name: []const u8) bool {
+    for (list) |e| {
+        if (exprChanges(e, name)) return true;
+    }
+    return false;
+}
+
+fn changesList(body: []const ast.Stmt, name: []const u8) bool {
+    for (body) |*s| {
+        if (stmtChanges(s, name)) return true;
+    }
+    return false;
+}
+
+fn stmtChanges(s: *const ast.Stmt, name: []const u8) bool {
+    return switch (s.data) {
+        .bind => |b| exprChanges(b.source, name) or (if (b.dest) |d| exprChanges(d.target, name) else false),
+        .need => |e| exprChanges(e, name),
+        .when => |w| {
+            for (w.arms) |arm| {
+                if (exprChanges(arm.condition, name) or changesList(arm.body, name)) return true;
+            }
+            return if (w.otherwise) |o| changesList(o, name) else false;
+        },
+        .each => |e| exprChanges(e.from, name) or exprChanges(e.to, name) or changesList(e.body, name),
+        .each_in => |e| exprChanges(e.source, name) or changesList(e.body, name),
+        .during => |d| exprChanges(d.condition, name) or changesList(d.body, name),
+        .forever => |b| changesList(b, name),
+        .choose => |c| {
+            if (exprChanges(c.subject, name)) return true;
+            for (c.arms) |arm| {
+                if (changesList(arm.body, name)) return true;
+            }
+            return if (c.otherwise) |o| changesList(o, name) else false;
+        },
+        .attempt => |a| (if (a.name) |n| std.mem.eql(u8, n, name) else false) or exprChanges(a.source, name) or
+            changesList(a.ok, name) or changesList(a.failed, name),
+        .give => |g| if (g) |e| exprChanges(e, name) else false,
+        .fail => |e| exprChanges(e, name),
+        // Foreign code could reach the list in ways the checker cannot see.
+        .raw => true,
+        .stop, .skip => false,
+    };
+}
+
 pub fn eachStatement(self: *Checker, name: []const u8, from: *const ast.Expr, to: *const ast.Expr, inclusive: bool, body: []const ast.Stmt, line: u32) Error!void {
     const mark = self.f.temps.items.len;
     const literal_from = try self.constant(from) != null;
@@ -340,6 +420,23 @@ pub fn eachStatement(self: *Checker, name: []const u8, from: *const ast.Expr, to
     var loop = try self.openLoop(end, step);
     const before = self.f.locals.items.len;
     const i = try self.addLocal(name, t, .fixed, line);
+    // A counter stops before a constant end, so it never reaches the number after it.
+    if (try self.constant(to)) |stop| {
+        if (stop > 0 and stop < std.math.maxInt(i64)) {
+            const past: i128 = if (inclusive) stop + 1 else stop;
+            self.f.locals.items[i].limit = @intCast(past);
+        }
+    }
+    // `each i in 0 upto xs.size`: while the body leaves xs alone, i stays below its size.
+    if (!inclusive and self.f.nonneg.contains(name) and to.data == .field and
+        to.data.field.base.data == .name and std.mem.eql(u8, to.data.field.name, "size"))
+    {
+        const list = to.data.field.base.data.name;
+        if (self.find(list)) |k| {
+            if (self.f.locals.items[k].type.tag == .list and !changesList(body, list))
+                self.f.locals.items[i].below = k;
+        }
+    }
     const counter = self.f.locals.items[i].slot;
     try self.copyWords(counter, first.slot, 1);
     try self.dropTemps(mark);
@@ -364,7 +461,8 @@ pub fn eachStatement(self: *Checker, name: []const u8, from: *const ast.Expr, to
     }
     const one = try self.slots(1);
     try self.setConst(one, 1);
-    try self.emit(.{ .op = .add, .width = t.bits, .sign = signed, .dst = idx(counter), .a = idx(counter), .b = idx(one), .line = line });
+    // The counter is below the end here, so this add can never pass the top of the kind.
+    try self.emit(.{ .op = .wadd, .width = t.bits, .sign = signed, .dst = idx(counter), .a = idx(counter), .b = idx(one), .line = line });
     try self.jump(top);
     try self.label(end);
     self.f.locals.shrinkRetainingCapacity(before);
@@ -447,7 +545,8 @@ pub fn eachItem(self: *Checker, name: []const u8, source: *const ast.Expr, body:
     try self.label(step);
     const one = try self.slots(1);
     try self.setConst(one, 1);
-    try self.emit(.{ .op = .add, .width = 64, .sign = 1, .dst = idx(n), .a = idx(n), .b = idx(one), .line = line });
+    // The position is below the count here, so this add can never pass the top of a number.
+    try self.emit(.{ .op = .wadd, .width = 64, .sign = 1, .dst = idx(n), .a = idx(n), .b = idx(one), .line = line });
     try self.jump(top);
     try self.label(end);
     self.f.locals.shrinkRetainingCapacity(before);

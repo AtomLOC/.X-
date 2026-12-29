@@ -10,6 +10,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <string>
 
 #include "image.hpp"
@@ -27,7 +28,7 @@ enum CC { O = 0x0, B = 0x2, AE = 0x3, E = 0x4, NE = 0x5, BE = 0x6, A = 0x7, S = 
 enum CFunction { C_SNPRINTF, C_STRTOD, C_FLOOR, C_CEIL, C_SIN, C_COS, C_TAN, C_LOG, C_EXP, C_POW, C_ATAN2, C_COUNT };
 const char* const kCNames[C_COUNT] = {"__stdio_common_vsprintf", "strtod", "floor", "ceil", "sin", "cos", "tan", "log", "exp", "pow", "atan2"};
 
-enum Runtime { kRelease, kRetain, kAlloc, kConcat, kItos, kTextEq, kWrite, kSay, kHalt, kHaltStack, kLeakCheck, kControl, kKey, kMillis, kWait, kFromC, kToC, kRuntimeCount };
+enum Runtime { kRelease, kRetain, kAlloc, kConcat, kItos, kTextEq, kWrite, kSay, kHalt, kHaltStack, kLeakCheck, kControl, kKey, kMillis, kWait, kFromC, kToC, kConcatDigits, kRuntimeCount };
 
 constexpr uint32_t kStackReserve = 8u << 20;
 constexpr uint32_t kStackMargin = 256u << 10;
@@ -109,6 +110,22 @@ Magic magic_unsigned(uint64_t d) {  // d >= 3, not a power of two
         delta = d - 1 - r2;
     } while (p < 128 && (q1 < delta || (q1 == delta && r1 == 0)));
     return {q2 + 1, p - 64, add};
+}
+
+// A multiplier that gives n / d exactly for every n up to `last`, when the product of n
+// and the multiplier fits in 64 bits. For such a number the high half is never needed,
+// so the shift is the smallest one that works: n * m >> s is n / d plus less than 1 / d.
+bool bounded_magic(uint64_t d, uint64_t last, Magic& out) {  // d >= 3, not a power of two
+    for (int s = 1; s < 64; s++) {
+        const unsigned __int128 two_s = static_cast<unsigned __int128>(1) << s;
+        const unsigned __int128 m = (two_s + d - 1) / d;
+        const unsigned __int128 error = m * d - two_s;  // always below d
+        if (error * last < two_s && m * last <= ~0ull) {
+            out = {static_cast<uint64_t>(m), s, false};
+            return true;
+        }
+    }
+    return false;
 }
 
 struct Asm {
@@ -210,11 +227,29 @@ struct Asm {
     void store(int base, int32_t disp, int reg) { mem(0x89, reg, base, disp); }
     void lea(int reg, int base, int32_t disp) { mem(0x8D, reg, base, disp); }
 
+    // op reg, [base + index * 8 + disp32], with a 64-bit operand. The index is never rsp,
+    // and mod 10 with a 32-bit displacement is valid for every base, rbp and r13 included.
+    void mem_indexed(uint8_t opcode, int reg, int base, int index, int32_t disp) {
+        byte(static_cast<uint8_t>(0x48 | (reg >= 8 ? 4 : 0) | (index >= 8 ? 2 : 0) | (base >= 8 ? 1 : 0)));
+        byte(opcode);
+        byte(static_cast<uint8_t>(0x80 | ((reg & 7) << 3) | 4));  // rm 100: a SIB byte follows
+        byte(static_cast<uint8_t>(0xC0 | ((index & 7) << 3) | (base & 7)));
+        imm32(disp);
+    }
+    void load_indexed(int reg, int base, int index, int32_t disp) { mem_indexed(0x8B, reg, base, index, disp); }
+    void store_indexed(int base, int index, int32_t disp, int reg) { mem_indexed(0x89, reg, base, index, disp); }
+
     // op reg, rm   with 64-bit registers, `reg` being the one changed
     void rr(uint8_t opcode, int reg, int rm) {
         byte(static_cast<uint8_t>(0x48 | (reg >= 8 ? 4 : 0) | (rm >= 8 ? 1 : 0)));
         byte(opcode);
         byte(static_cast<uint8_t>(0xC0 | ((reg & 7) << 3) | (rm & 7)));
+    }
+
+    // cmovcc reg, rm: copies rm into reg when the condition holds.
+    void cmov(CC cc, int reg, int rm) {
+        byte(static_cast<uint8_t>(0x48 | (reg >= 8 ? 4 : 0) | (rm >= 8 ? 1 : 0)));
+        bytes({0x0F, static_cast<uint8_t>(0x40 | cc), static_cast<uint8_t>(0xC0 | ((reg & 7) << 3) | (rm & 7))});
     }
     // add (0), and (4), sub (5), xor (6) or cmp (7) of a register and an immediate
     void with_imm(int extension, int reg, int64_t v) {
@@ -331,6 +366,42 @@ struct Asm {
         bytes({0x48, 0x85, static_cast<uint8_t>(0xC0 | (reg << 3) | reg)});
     }
     void cmp_rax_rcx() { bytes({0x48, 0x39, 0xC8}); }
+    // Copies rcx bytes from [rsi] to [rdi], eight at a time and then the rest. The runtime
+    // copies short texts, and `rep movsb` costs far more than that for a few bytes. Four to
+    // seven bytes are two four-byte copies that may overlap. Clobbers rcx, rsi, rdi and r11.
+    void copy_bytes() {
+        uint32_t words = new_label(), tail = new_label(), bytes_left = new_label(), done = new_label();
+        bind(words);
+        bytes({0x48, 0x83, 0xF9, 0x08});    // cmp rcx, 8
+        jcc(B, tail);
+        bytes({0x4C, 0x8B, 0x1E});          // mov r11, [rsi]
+        bytes({0x4C, 0x89, 0x1F});          // mov [rdi], r11
+        bytes({0x48, 0x83, 0xC6, 0x08});    // add rsi, 8
+        bytes({0x48, 0x83, 0xC7, 0x08});    // add rdi, 8
+        bytes({0x48, 0x83, 0xE9, 0x08});    // sub rcx, 8
+        jmp(words);
+        bind(tail);
+        bytes({0x48, 0x83, 0xF9, 0x04});    // cmp rcx, 4
+        jcc(B, bytes_left);
+        bytes({0x44, 0x8B, 0x1E});          // mov r11d, [rsi]
+        bytes({0x44, 0x89, 0x1F});          // mov [rdi], r11d
+        bytes({0x44, 0x8B, 0x5C, 0x0E, 0xFC});  // mov r11d, [rsi + rcx - 4]
+        bytes({0x44, 0x89, 0x5C, 0x0F, 0xFC});  // mov [rdi + rcx - 4], r11d
+        bytes({0x48, 0x01, 0xCE});          // add rsi, rcx
+        bytes({0x48, 0x01, 0xCF});          // add rdi, rcx
+        bytes({0x31, 0xC9});                // xor ecx, ecx
+        jmp(done);
+        bind(bytes_left);
+        bytes({0x48, 0x85, 0xC9});          // test rcx, rcx
+        jcc(E, done);
+        bytes({0x44, 0x8A, 0x1E});          // mov r11b, [rsi]
+        bytes({0x44, 0x88, 0x1F});          // mov [rdi], r11b
+        bytes({0x48, 0xFF, 0xC6});          // inc rsi
+        bytes({0x48, 0xFF, 0xC7});          // inc rdi
+        bytes({0x48, 0xFF, 0xC9});          // dec rcx
+        jmp(bytes_left);
+        bind(done);
+    }
     void sub_rsp(int32_t v) {
         bytes({0x48, 0x81, 0xEC});
         imm32(v);
@@ -370,6 +441,7 @@ struct Gen {
     uint32_t runtime_label = 0;     // first of kRuntimeCount labels
     std::vector<uint32_t> halt_heads;  // one for each source file
     uint32_t newline = 0, halt_head = 0, line_mark = 0, colon = 0, oom = 0, too_deep = 0, leaked = 0;
+    uint32_t digit_pairs = 0;  // "00" to "99", two characters each, for itos
     uint32_t clear_screen = 0, go_home = 0;
     // The names of keys, spaced evenly so a key code can be turned into an offset.
     uint32_t arrow_names = 0, letter_names = 0, digit_names = 0, escape_name = 0, space_name = 0, enter_name = 0, no_name = 0;
@@ -408,6 +480,11 @@ struct Gen {
         escape_name = text("escape");
         space_name = text("space");
         enter_name = text("enter");
+        digit_pairs = static_cast<uint32_t>(a.image.rdata.size());
+        for (int i = 0; i < 100; i++) {
+            a.image.rdata.push_back(static_cast<uint8_t>('0' + i / 10));
+            a.image.rdata.push_back(static_cast<uint8_t>('0' + i % 10));
+        }
     }
 
     void literal_to(int reg, uint32_t offset) { a.rip_lea(reg, Fixup::RData, offset); }
@@ -431,6 +508,21 @@ struct Gen {
         a.bind(rt(r));
         a.push_frame();
         a.sub_rsp(128);
+    }
+
+    // Gives up one owner of the text in rcx. A text with more than one owner only has
+    // its count lowered here, so the call is made only when the text may be freed.
+    void release_text() {
+        uint32_t none = a.new_label(), routine = a.new_label();
+        a.test_self(RCX);
+        a.jcc(E, none);
+        a.bytes({0x48, 0x83, 0x39, 0x01});  // cmp qword [rcx], 1
+        a.jcc(LE, routine);
+        a.bytes({0x48, 0xFF, 0x09});        // dec qword [rcx]
+        a.jmp(none);
+        a.bind(routine);
+        a.call(rt(kRelease));
+        a.bind(none);
     }
 
     // Write the text in rdx to the standard handle in ecx.
@@ -757,7 +849,7 @@ struct Gen {
         a.lea(RDI, RAX, 16);
         a.load(RSI, RBP, -8);
         a.load(RCX, RBP, -16);
-        a.bytes({0xF3, 0xA4});  // rep movsb
+        a.copy_bytes();
         return_with_string_registers();
 
         // to_c(rcx = text) -> rax = a new text one byte longer, ending in zero
@@ -771,7 +863,7 @@ struct Gen {
         a.load(RDX, RBP, -8);
         a.lea(RSI, RDX, 16);
         a.load(RCX, RDX, 8);
-        a.bytes({0xF3, 0xA4});
+        a.copy_bytes();
         a.bytes({0xC6, 0x07, 0x00});  // mov byte [rdi], 0
         return_with_string_registers();
     }
@@ -968,16 +1060,104 @@ struct Gen {
         if (arguments) shell_slot = import_slot(shell, shell_first);
     }
 
+    // Writes the digits of rcx backwards into [rbp-48 .. rbp-17], with a minus sign in front
+    // when rdx is not zero and rcx is negative. Leaves rsi at the first digit and rcx at their count.
+    void digit_text() {
+        uint32_t positive = a.new_label(), narrow = a.new_label(), pair = a.new_label(), digit = a.new_label();
+        uint32_t signed_text = a.new_label(), no_sign = a.new_label();
+        a.mov(RAX, RCX);
+        a.mov(R9, RDX);                 // signed?
+        a.bytes({0x45, 0x31, 0xD2});    // xor r10d, r10d   (negative?)
+        a.bytes({0x4D, 0x85, 0xC9});    // test r9, r9
+        a.jcc(E, positive);
+        a.test_self(RAX);
+        a.jcc(GE, positive);
+        a.bytes({0x48, 0xF7, 0xD8});    // neg rax: the unsigned result is the magnitude
+        a.bytes({0x41, 0xBA});          // mov r10d, 1
+        a.imm32(1);
+        a.bind(positive);
+        a.lea(RSI, RBP, -16);           // one past the last digit
+        a.mov(R8, RAX);
+        a.shift(5, R8, 32);
+        a.jcc(E, narrow);
+        // Each digit divides by ten with a multiply and a shift, as a compiler does for a
+        // constant: a divide instruction costs far more than the rest of the loop.
+        a.mov_imm(R11, static_cast<int64_t>(0xCCCCCCCCCCCCCCCDull));
+        a.bind(digit);
+        a.bytes({0x49, 0x89, 0xC0});    // mov r8, rax          (the number, before dividing)
+        a.bytes({0x49, 0xF7, 0xE3});    // mul r11              (rdx = high half of rax * magic)
+        a.bytes({0x48, 0xC1, 0xEA, 0x03});  // shr rdx, 3    (rdx = rax / 10)
+        a.bytes({0x48, 0x89, 0xD0});    // mov rax, rdx         (the rest of the number)
+        a.bytes({0x48, 0x8D, 0x14, 0x92});  // lea rdx, [rdx + rdx*4]  (5 * quotient)
+        a.bytes({0x48, 0x01, 0xD2});    // add rdx, rdx         (10 * quotient)
+        a.bytes({0x49, 0x29, 0xD0});    // sub r8, rdx          (r8 = the last digit)
+        a.bytes({0x41, 0x80, 0xC0, '0'});   // add r8b, '0'
+        a.bytes({0x48, 0xFF, 0xCE});    // dec rsi
+        a.bytes({0x44, 0x88, 0x06});    // mov [rsi], r8b
+        a.test_self(RAX);
+        a.jcc(NE, digit);
+        a.jmp(signed_text);
+        // Below 2^32 two digits come at a time: the number divided by 100 is a 32-bit
+        // multiply and a shift, and the pair of digits comes from a table.
+        a.bind(narrow);
+        a.rip_lea(R9, Fixup::RData, digit_pairs);
+        a.bind(pair);
+        a.mov(R8, RAX);
+        a.bytes({0x48, 0x69, 0xD0, 0x1F, 0x85, 0xEB, 0x51});  // imul rdx, rax, 0x51EB851F
+        a.shift(5, RDX, 37);            // rdx = the number / 100
+        a.bytes({0x48, 0x6B, 0xC2, 0x64});  // imul rax, rdx, 100
+        a.bytes({0x49, 0x29, 0xC0});    // sub r8, rax          (r8 = the last two digits)
+        a.mov(RAX, RDX);                // the rest of the number
+        a.bytes({0x47, 0x0F, 0xB7, 0x04, 0x41});  // movzx r8d, word [r9 + r8*2]
+        a.bytes({0x48, 0x83, 0xEE, 0x02});  // sub rsi, 2
+        a.bytes({0x66, 0x44, 0x89, 0x06});  // mov [rsi], r8w
+        a.test_self(RAX);
+        a.jcc(NE, pair);
+        // A number below ten starts with a zero, which is not written.
+        a.bytes({0x80, 0x3E, '0'});     // cmp byte [rsi], '0'
+        a.jcc(NE, signed_text);
+        a.bytes({0x48, 0xFF, 0xC6});    // inc rsi
+        a.bind(signed_text);
+        a.bytes({0x4D, 0x85, 0xD2});    // test r10, r10
+        a.jcc(E, no_sign);
+        a.bytes({0x48, 0xFF, 0xCE});
+        a.bytes({0xC6, 0x06, '-'});     // mov byte [rsi], '-'
+        a.bind(no_sign);
+        a.lea(RCX, RBP, -16);
+        a.bytes({0x48, 0x29, 0xF1});    // sub rcx, rsi
+    }
+
     void runtime() {
-        // release(rcx = text or null)
-        uint32_t done = a.new_label();
-        runtime_enter(kRelease);
+        // release(rcx = text or null). A text of up to 16 characters that is kept goes back
+        // on its list without a frame; any other takes the routine after it.
+        uint32_t done = a.new_label(), framed = a.new_label();
+        a.bind(rt(kRelease));
         a.test_self(RCX);
         a.jcc(E, done);
         a.bytes({0x48, 0x83, 0x39, 0x00});  // cmp qword [rcx], 0
         a.jcc(L, done);
         a.bytes({0x48, 0xFF, 0x09});  // dec qword [rcx]
         a.jcc(NE, done);
+        a.load(R8, RCX, 8);
+        a.with_imm(0, R8, 16);
+        a.with_imm(7, R8, kTextSize[0]);
+        a.jcc(A, framed);
+        a.rip_load(RAX, Fixup::Data, kFreeCountSlot);
+        a.with_imm(7, RAX, kTextKept);
+        a.jcc(AE, framed);
+        a.bytes({0x48, 0xFF, 0xC0});  // inc rax
+        a.rip_store(Fixup::Data, kFreeCountSlot, RAX);
+        a.rip_load(RAX, Fixup::Data, kFreeSlot);
+        a.store(RCX, 0, RAX);  // where the count was: the next one kept
+        a.rip_store(Fixup::Data, kFreeSlot, RCX);
+        a.rip_load(RAX, Fixup::Data, kLiveSlot);
+        a.bytes({0x48, 0xFF, 0xC8});  // dec rax
+        a.rip_store(Fixup::Data, kLiveSlot, RAX);
+        a.bind(done);
+        a.byte(0xC3);
+        a.bind(framed);
+        a.push_frame();
+        a.sub_rsp(128);
         a.store(RBP, -8, RCX);
         a.load(R8, RCX, 8);
         a.with_imm(0, R8, 16);
@@ -1006,7 +1186,6 @@ struct Gen {
         a.rip_load(RAX, Fixup::Data, kLiveSlot);
         a.bytes({0x48, 0xFF, 0xC8});  // dec rax
         a.rip_store(Fixup::Data, kLiveSlot, RAX);
-        a.bind(done);
         a.leave_ret();
 
         // retain(rcx = text or null)
@@ -1020,9 +1199,31 @@ struct Gen {
         a.bind(kept);
         a.leave_ret();
 
-        // alloc(rcx = length) -> rax = new text with that length and one owner
-        uint32_t failed = a.new_label();
-        runtime_enter(kAlloc);
+        // alloc(rcx = length) -> rax = new text with that length and one owner. A text of up
+        // to 16 characters is taken from its list without a frame; any other takes the
+        // routine after it.
+        uint32_t failed = a.new_label(), alloc_framed = a.new_label();
+        a.bind(rt(kAlloc));
+        a.lea(R8, RCX, 16);
+        a.with_imm(7, R8, kTextSize[0]);
+        a.jcc(A, alloc_framed);
+        a.rip_load(RAX, Fixup::Data, kFreeSlot);
+        a.test_self(RAX);
+        a.jcc(E, alloc_framed);
+        a.load(R8, RAX, 0);
+        a.rip_store(Fixup::Data, kFreeSlot, R8);
+        a.rip_load(R8, Fixup::Data, kFreeCountSlot);
+        a.bytes({0x49, 0xFF, 0xC8});  // dec r8
+        a.rip_store(Fixup::Data, kFreeCountSlot, R8);
+        a.store_imm(RAX, 0, 1);
+        a.store(RAX, 8, RCX);
+        a.rip_load(R8, Fixup::Data, kLiveSlot);
+        a.bytes({0x49, 0xFF, 0xC0});  // inc r8
+        a.rip_store(Fixup::Data, kLiveSlot, R8);
+        a.byte(0xC3);
+        a.bind(alloc_framed);
+        a.push_frame();
+        a.sub_rsp(128);
         a.store(RBP, -8, RCX);
         a.lea(R8, RCX, 16);
         uint32_t from_heap = a.new_label(), made = a.new_label();
@@ -1077,77 +1278,98 @@ struct Gen {
         a.load(RDX, RBP, -8);
         a.lea(RSI, RDX, 16);
         a.load(RCX, RDX, 8);
-        a.bytes({0xF3, 0xA4});  // rep movsb
+        a.copy_bytes();
         a.load(RDX, RBP, -16);
         a.lea(RSI, RDX, 16);
         a.load(RCX, RDX, 8);
-        a.bytes({0xF3, 0xA4});
+        a.copy_bytes();
         a.load(RAX, RBP, -24);
         return_with_string_registers();
 
         // itos(rcx = value, rdx = signed) -> rax
-        // Digits are built backwards in [rbp-48 .. rbp-17].
-        uint32_t positive = a.new_label(), digit = a.new_label(), no_sign = a.new_label();
         runtime_enter(kItos);
         keep_string_registers();
-        a.mov(RAX, RCX);
-        a.mov(R9, RDX);                 // signed?
-        a.bytes({0x45, 0x31, 0xD2});    // xor r10d, r10d   (negative?)
-        a.bytes({0x4D, 0x85, 0xC9});    // test r9, r9
-        a.jcc(E, positive);
-        a.test_self(RAX);
-        a.jcc(GE, positive);
-        a.bytes({0x48, 0xF7, 0xD8});    // neg rax: the unsigned result is the magnitude
-        a.bytes({0x41, 0xBA});          // mov r10d, 1
-        a.imm32(1);
-        a.bind(positive);
-        a.lea(RSI, RBP, -16);           // one past the last digit
-        a.mov_imm(RCX, 10);
-        a.bind(digit);
-        a.bytes({0x31, 0xD2});          // xor edx, edx
-        a.bytes({0x48, 0xF7, 0xF1});    // div rcx
-        a.bytes({0x80, 0xC2, '0'});     // add dl, '0'
-        a.bytes({0x48, 0xFF, 0xCE});    // dec rsi
-        a.bytes({0x88, 0x16});          // mov [rsi], dl
-        a.test_self(RAX);
-        a.jcc(NE, digit);
-        a.bytes({0x4D, 0x85, 0xD2});    // test r10, r10
-        a.jcc(E, no_sign);
-        a.bytes({0x48, 0xFF, 0xCE});
-        a.bytes({0xC6, 0x06, '-'});     // mov byte [rsi], '-'
-        a.bind(no_sign);
-        a.lea(RCX, RBP, -16);
-        a.bytes({0x48, 0x29, 0xF1});    // sub rcx, rsi
+        digit_text();
         a.store(RBP, -8, RCX);
         a.store(RBP, -56, RSI);
         a.call(rt(kAlloc));
         a.lea(RDI, RAX, 16);
         a.load(RSI, RBP, -56);
         a.load(RCX, RBP, -8);
-        a.bytes({0xF3, 0xA4});
+        a.copy_bytes();
         return_with_string_registers();
 
-        // text_eq(rcx, rdx) -> rax = 0 or 1
-        uint32_t differ = a.new_label(), same = a.new_label();
-        runtime_enter(kTextEq);
+        // concat_digits(rcx = text, rdx = number, r8 = signed) -> rax = the text followed by
+        // the digits of the number. The number gets no text of its own, so nothing frees one.
+        runtime_enter(kConcatDigits);
         keep_string_registers();
+        a.store(RBP, -8, RCX);
+        a.mov(RCX, RDX);
+        a.mov(RDX, R8);
+        digit_text();
+        a.store(RBP, -80, RCX);
+        a.store(RBP, -56, RSI);
+        a.load(RDX, RBP, -8);
+        a.load(RAX, RDX, 8);
+        a.rr(0x03, RAX, RCX);           // add rax, rcx
+        a.mov(RCX, RAX);
+        a.call(rt(kAlloc));
+        a.store(RBP, -88, RAX);
+        a.lea(RDI, RAX, 16);
+        a.load(RDX, RBP, -8);
+        a.lea(RSI, RDX, 16);
+        a.load(RCX, RDX, 8);
+        a.copy_bytes();
+        a.load(RSI, RBP, -56);
+        a.load(RCX, RBP, -80);
+        a.copy_bytes();
+        a.load(RAX, RBP, -88);
+        return_with_string_registers();
+
+        // text_eq(rcx, rdx) -> rax = 0 or 1. A leaf routine that uses only the volatile
+        // registers, and no frame. Texts of eight bytes or more are compared a word at a
+        // time, the last word ending the text and overlapping the one before it.
+        uint32_t differ = a.new_label(), same = a.new_label(), words = a.new_label(), last = a.new_label(), bytes_left = a.new_label();
+        a.bind(rt(kTextEq));
         a.load(RAX, RCX, 8);
         a.load(R8, RDX, 8);
-        a.bytes({0x4C, 0x39, 0xC0});    // cmp rax, r8
+        a.bytes({0x4C, 0x39, 0xC0});        // cmp rax, r8
         a.jcc(NE, differ);
-        a.lea(RSI, RCX, 16);
-        a.lea(RDI, RDX, 16);
-        a.mov(RCX, RAX);
-        a.test_self(RCX);
-        a.jcc(E, same);
-        a.bytes({0xF3, 0xA6});          // repe cmpsb
+        a.lea(R8, RCX, 16);
+        a.lea(R9, RDX, 16);
+        a.clear(R10);                       // the offset
+        a.with_imm(7, RAX, 8);              // cmp rax, 8
+        a.jcc(B, bytes_left);
+        a.bind(words);
+        a.mov(RCX, R10);
+        a.with_imm(0, RCX, 8);
+        a.rr(0x3B, RCX, RAX);               // cmp rcx, rax: a whole word left?
+        a.jcc(A, last);
+        a.bytes({0x4B, 0x8B, 0x14, 0x10});  // mov rdx, [r8 + r10]
+        a.bytes({0x4B, 0x3B, 0x14, 0x11});  // cmp rdx, [r9 + r10]
+        a.jcc(NE, differ);
+        a.with_imm(0, R10, 8);
+        a.jmp(words);
+        a.bind(last);
+        a.mov(R10, RAX);
+        a.with_imm(5, R10, 8);              // the offset of the last word
+        a.bytes({0x4B, 0x8B, 0x14, 0x10});  // mov rdx, [r8 + r10]
+        a.bytes({0x4B, 0x3B, 0x14, 0x11});  // cmp rdx, [r9 + r10]
         a.jcc(NE, differ);
         a.bind(same);
         a.mov_imm(RAX, 1);
-        return_with_string_registers();
+        a.byte(0xC3);
+        a.bind(bytes_left);
+        a.rr(0x3B, R10, RAX);               // cmp r10, rax
+        a.jcc(E, same);
+        a.bytes({0x43, 0x8A, 0x14, 0x10});  // mov dl, [r8 + r10]
+        a.bytes({0x43, 0x3A, 0x14, 0x11});  // cmp dl, [r9 + r10]
+        a.jcc(NE, differ);
+        a.with_imm(0, R10, 1);
+        a.jmp(bytes_left);
         a.bind(differ);
-        a.bytes({0x31, 0xC0});          // xor eax, eax
-        return_with_string_registers();
+        a.bytes({0x31, 0xC0});              // xor eax, eax
+        a.byte(0xC3);
 
         // write(ecx = which standard handle, rdx = text)
         runtime_enter(kWrite);
@@ -1200,6 +1422,8 @@ struct Gen {
 
     int32_t out_bytes = 0;  // room for outgoing arguments, below the slots
     const XFunc* fn = nullptr;
+    std::vector<uint32_t> reads;  // per slot, how many operands of the task name it
+    std::vector<bool> reached;    // per slot, whether a pointer to it is ever made
     std::vector<int> saved;  // registers this task must give back unchanged
     std::vector<int> saved_decimals;  // and decimal ones, kept in the frame
     int32_t decimals_at = 0;          // where, from rsp
@@ -1243,6 +1467,113 @@ struct Gen {
     void get_b(int reg, const XInst& in) {
         if (in.b < 0) a.mov_imm(reg, in.imm2);
         else get(reg, in.b);
+    }
+
+    // Whether the slot released at `i` surely holds zero, which frees nothing: the last
+    // write to it is a constant zero, with no label between, and its address is never taken.
+    bool holds_zero(uint32_t i) const {
+        const int32_t s = fn->code[i].a;
+        if (s < 0 || static_cast<uint32_t>(s) >= fn->nslots || reached[static_cast<size_t>(s)]) return false;
+        for (uint32_t j = i; j > 0; j--) {
+            const XInst& in = fn->code[j - 1];
+            if (in.op == X_LABEL) return false;
+            if (in.dst == s) return in.op == X_CONST && in.imm == 0;
+        }
+        return false;
+    }
+
+    // Whether the itos at `i` makes the number for the concat right after it, and nothing
+    // but releases reads its text. Its text is then never made.
+    bool digits_for_concat(uint32_t i) const {
+        const XInst& ix = fn->code[i];
+        if (ix.op != X_ITOS || ix.dst < 0 || ix.dst == ix.a || i + 1 >= fn->ncode) return false;
+        const XInst& cat = fn->code[i + 1];
+        if (cat.op != X_CONCAT || cat.b != ix.dst || cat.a == ix.dst || cat.dst == ix.dst) return false;
+        if (reached[static_cast<size_t>(ix.dst)]) return false;
+        for (uint32_t k = 0; k < fn->ncode; k++) {
+            if (k == i || k == i + 1) continue;
+            const XInst& in = fn->code[k];
+            if ((in.a == ix.dst || in.b == ix.dst) && in.op != X_RELEASE) return false;
+        }
+        return true;
+    }
+
+    // The itos at `i` and the concat after it, in the routine that makes both.
+    void concat_digits(uint32_t i) {
+        const XInst& ix = fn->code[i];
+        const XInst& cat = fn->code[i + 1];
+        get(RCX, cat.a);
+        get(RDX, ix.a);
+        a.mov_imm(R8, ix.sign);
+        a.call(rt(kConcatDigits));
+        put(cat.dst, RAX);
+        a.clear(RAX);
+        put(ix.dst, RAX);  // no text was made for the number, so releasing it does nothing
+    }
+
+    // An index whose address nothing but the load or store right after it reads is
+    // not written down: that instruction reads or writes [base + index * 8] itself.
+    // The `addi` that takes the items of a list block just before such an index is
+    // folded in too, into the displacement. Emits the instructions and returns how
+    // many come after `i`, or 0 when none applies.
+    uint32_t folded(uint32_t i) {
+        const XInst& head = fn->code[i];
+        if (head.op != X_INDEX && head.op != X_ADDI) return 0;
+        const bool offset = head.op == X_ADDI;
+        const uint32_t k = offset ? i + 1 : i;  // the index
+        if (k + 1 >= fn->ncode) return 0;
+        const XInst& ix = fn->code[k];
+        if (ix.op != X_INDEX || ix.width == 32 || ix.imm != 1 || ix.a < 0 || ix.b < 0) return 0;
+        const XInst& use = fn->code[k + 1];
+        if ((use.op != X_LOAD && use.op != X_STORE) || use.width == 32 || use.a != ix.dst) return 0;
+        if (reads[static_cast<size_t>(ix.dst)] != 1 || reached[static_cast<size_t>(ix.dst)]) return 0;
+        if (offset) {
+            const size_t d = static_cast<size_t>(head.dst);
+            if (ix.a != head.dst || head.a < 0 || reads[d] != 1 || reached[d]) return 0;
+        }
+        int base = in_register(offset ? head.a : ix.a, RCX);
+        int index = in_register(ix.b, RDX);
+        const int32_t disp = static_cast<int32_t>(8 * (use.imm + (offset ? head.imm : 0)));
+        if (use.op == X_LOAD) {
+            int w = work(use.dst);
+            a.load_indexed(w, base, index, disp);
+            put(use.dst, w);
+        } else {
+            if (use.b < 0) a.mov_imm(RAX, use.imm2);
+            int value = use.b < 0 ? RAX : in_register(use.b, RAX);
+            a.store_indexed(base, index, disp, value);
+        }
+        return k + 1 - i;
+    }
+    // The condition that holds after ucomisd for a decimal comparison of kind `sub`.
+    static CC ordered(uint8_t sub) {
+        static const CC table[] = {E, NE, B, BE, A, AE};
+        return table[sub];
+    }
+    // Compares two decimals with ucomisd. No value is ever unordered, so flags say how they compare.
+    void compare_decimals(const XInst& in, uint32_t at) {
+        const int left = in_decimal(in.a, 0);
+        int right = 1;
+        if (at > 0 && folds_into_compare(at - 1)) {
+            a.mov_imm(RAX, fn->code[at - 1].imm);
+            a.sse(0x66, 0x6E, right, RAX, true);  // movq xmm1, rax
+        } else {
+            right = in_decimal(in.b, 1);
+        }
+        a.sse(0x66, 0x2E, left, right);
+    }
+    // A comparison whose flag only the branch right after it reads becomes that branch.
+    // Emits both and returns true when it applies.
+    bool branch_on_compare(uint32_t i, const std::vector<uint32_t>& local) {
+        const XInst& cmp = fn->code[i];
+        if (cmp.op != X_FCMP || cmp.sub > X_GE || i + 1 >= fn->ncode) return false;
+        const XInst& br = fn->code[i + 1];
+        const size_t flag = static_cast<size_t>(cmp.dst);
+        if ((br.op != X_JZ && br.op != X_JNZ) || br.a != cmp.dst || reads[flag] != 1 || reached[flag]) return false;
+        compare_decimals(cmp, i);
+        const CC cc = ordered(cmp.sub);
+        a.jcc(br.op == X_JZ ? static_cast<CC>(cc ^ 1) : cc, local[static_cast<size_t>(br.imm)]);  // jump when it fails
+        return true;
     }
     // A decimal register holding a slot: its own, or `spare` after loading it.
     int in_decimal(int32_t s, int spare) {
@@ -1338,31 +1669,43 @@ struct Gen {
         const bool sign = in.sign != 0;
         const bool mod = in.op == X_MOD;
         const uint64_t d = static_cast<uint64_t>(in.imm2);
-        get(RCX, in.a);  // n
         if ((d & (d - 1)) == 0) {
             int k = 0;
             while ((uint64_t(1) << k) != d) k++;
-            a.mov(RAX, RCX);
-            if (mod) {
-                // With a positive divisor, `mod` is just the low bits.
-                if (fits32(in.imm2 - 1)) {
-                    a.with_imm(4, RAX, in.imm2 - 1);  // and
+            // Work in the destination itself: its register is never RAX, RCX or RDX.
+            const int w = work(in.dst);
+            if (mod || !sign) {
+                get(w, in.a);  // n is needed only once
+                if (mod) {
+                    // With a positive divisor, `mod` is just the low bits.
+                    if (fits32(in.imm2 - 1)) {
+                        a.with_imm(4, w, in.imm2 - 1);  // and
+                    } else {
+                        a.mov_imm(RDX, in.imm2 - 1);
+                        a.rr(0x23, w, RDX);
+                    }
                 } else {
-                    a.mov_imm(RDX, in.imm2 - 1);
-                    a.rr(0x23, RAX, RDX);
+                    a.shift(5, w, k);  // shr
                 }
-            } else if (!sign) {
-                a.shift(5, RAX, k);  // shr
             } else {
-                // Round toward zero: add d-1 first when n is negative.
-                a.shift(7, RAX, 63);  // sar
-                a.shift(5, RAX, 64 - k);
-                a.rr(0x03, RAX, RCX);
-                a.shift(7, RAX, k);
+                // Round toward zero: add d-1 first when n is negative. A conditional move on
+                // the sign of n picks the sum, so the quotient is three steps after n, not four.
+                get(RCX, in.a);  // n is needed twice
+                if (fits32(in.imm2 - 1)) {
+                    a.lea(RAX, RCX, static_cast<int32_t>(in.imm2 - 1));  // n + (d - 1)
+                } else {
+                    a.mov_imm(RAX, in.imm2 - 1);
+                    a.rr(0x03, RAX, RCX);
+                }
+                a.mov(w, RCX);
+                a.test_reg(RCX);
+                a.cmov(S, w, RAX);
+                a.shift(7, w, k);
             }
-            put(in.dst, RAX);
+            put(in.dst, w);
             return;
         }
+        get(RCX, in.a);  // n
         if (sign) {
             Magic m = magic_signed(d);
             a.mov_imm(RAX, static_cast<int64_t>(m.multiplier));
@@ -1373,18 +1716,26 @@ struct Gen {
             a.shift(5, RAX, 63);
             a.rr(0x03, RAX, RDX);  // quotient
         } else {
-            Magic m = magic_unsigned(d);
-            a.mov_imm(RAX, static_cast<int64_t>(m.multiplier));
-            a.bytes({0x48, 0xF7, 0xE1});  // mul rcx
-            if (m.add) {
-                a.mov(RAX, RCX);
-                a.rr(0x2B, RAX, RDX);
-                a.shift(5, RAX, 1);
-                a.rr(0x03, RAX, RDX);
-                a.shift(5, RAX, m.shift - 1);
-            } else {
-                a.mov(RAX, RDX);
+            Magic m{};
+            if (in.imm > 0 && bounded_magic(d, static_cast<uint64_t>(in.imm - 1), m)) {
+                // The number is below its ceiling, so the product fits in the low half.
+                a.mov_imm(RAX, static_cast<int64_t>(m.multiplier));
+                a.imul(RAX, RCX);
                 a.shift(5, RAX, m.shift);
+            } else {
+                m = magic_unsigned(d);
+                a.mov_imm(RAX, static_cast<int64_t>(m.multiplier));
+                a.bytes({0x48, 0xF7, 0xE1});  // mul rcx
+                if (m.add) {
+                    a.mov(RAX, RCX);
+                    a.rr(0x2B, RAX, RDX);
+                    a.shift(5, RAX, 1);
+                    a.rr(0x03, RAX, RDX);
+                    a.shift(5, RAX, m.shift - 1);
+                } else {
+                    a.mov(RAX, RDX);
+                    a.shift(5, RAX, m.shift);
+                }
             }
         }
         if (!mod) {
@@ -1468,21 +1819,28 @@ struct Gen {
             return;
         }
         if (in.op == X_WADD || in.op == X_WSUB || in.op == X_WMUL) {
-            get(RAX, in.a);
-            if (in.op == X_WADD) alu(0x03, 0, RAX, in);
-            else if (in.op == X_WSUB) alu(0x2B, 5, RAX, in);
-            else signed_multiply(RAX, in);  // the low bits do not depend on the sign
-            // Keep only the low bits, widened again by the kind's sign.
-            switch (in.width) {
-                case 8: a.bytes({0x48, 0x0F, static_cast<uint8_t>(sign ? 0xBE : 0xB6), 0xC0}); break;
-                case 16: a.bytes({0x48, 0x0F, static_cast<uint8_t>(sign ? 0xBF : 0xB7), 0xC0}); break;
-                case 32:
-                    if (sign) a.bytes({0x48, 0x63, 0xC0});
-                    else a.bytes({0x89, 0xC0});
-                    break;
-                default: break;
+            // A whole-word result needs no narrowing, so it is built where its destination
+            // lives, as the checked operations do. Narrower ones are built in rax.
+            const bool whole = in.width == 64;
+            int w = whole ? work(in.dst) : RAX;
+            if (whole && in.b >= 0 && reg_of(in.b) == w) w = RAX;
+            get(w, in.a);
+            if (in.op == X_WADD) alu(0x03, 0, w, in);
+            else if (in.op == X_WSUB) alu(0x2B, 5, w, in);
+            else signed_multiply(w, in);  // the low bits do not depend on the sign
+            if (!whole) {
+                // Keep only the low bits, widened again by the kind's sign.
+                switch (in.width) {
+                    case 8: a.bytes({0x48, 0x0F, static_cast<uint8_t>(sign ? 0xBE : 0xB6), 0xC0}); break;
+                    case 16: a.bytes({0x48, 0x0F, static_cast<uint8_t>(sign ? 0xBF : 0xB7), 0xC0}); break;
+                    case 32:
+                        if (sign) a.bytes({0x48, 0x63, 0xC0});
+                        else a.bytes({0x89, 0xC0});
+                        break;
+                    default: break;
+                }
             }
-            put(in.dst, RAX);
+            put(in.dst, w);
             return;
         }
         if (in.op == X_MUL && !sign) {
@@ -1526,11 +1884,12 @@ struct Gen {
         a.byte(0xC3);
     }
 
-    bool instruction(const XInst& in, const std::vector<uint32_t>& local) {
+    bool instruction(const XInst& in, const std::vector<uint32_t>& local, uint32_t at) {
         static const CC with_sign[] = {E, NE, L, LE, G, GE};
         static const CC without[] = {E, NE, B, BE, A, AE};
         switch (in.op) {
             case X_CONST: {
+                if (folds_into_compare(at)) break;  // the comparison after it loads it
                 if (fn->regs[in.dst] == -1 && fits32(in.imm)) {
                     a.store_imm(RSP, slot(in.dst), in.imm);
                     break;
@@ -1680,10 +2039,20 @@ struct Gen {
                 a.call(rt(kTextEq));
                 put(in.dst, RAX);
                 break;
-            case X_RETAIN:
+            case X_RETAIN: {
+                get(RCX, in.a);
+                uint32_t kept = a.new_label();
+                a.test_self(RCX);
+                a.jcc(E, kept);
+                a.bytes({0x48, 0x83, 0x39, 0x00});  // cmp qword [rcx], 0
+                a.jcc(L, kept);
+                a.bytes({0x48, 0xFF, 0x01});        // inc qword [rcx]
+                a.bind(kept);
+                break;
+            }
             case X_RELEASE:
                 get(RCX, in.a);
-                a.call(rt(in.op == X_RETAIN ? kRetain : kRelease));
+                release_text();
                 break;
             case X_INDEX: {
                 int base = in_register(in.a, RCX);
@@ -1747,14 +2116,12 @@ struct Gen {
                 if (in.sub) rax_from_xmm0();
                 put(in.dst, RAX);
                 break;
-            case X_REAL: return real_instruction(in);
+            case X_REAL: return real_instruction(in, at);
             case X_BITS: return bit_instruction(in);
             case X_FCMP: {
-                static const CC ordered[] = {E, NE, B, BE, A, AE};
                 if (in.sub > X_GE) return false;
-                const int left = in_decimal(in.a, 0);
-                a.sse(0x66, 0x2E, left, in_decimal(in.b, 1));  // ucomisd: no value is ever unordered
-                a.bytes({0x0F, static_cast<uint8_t>(0x90 | ordered[in.sub]), 0xC0});
+                compare_decimals(in, at);
+                a.bytes({0x0F, static_cast<uint8_t>(0x90 | ordered(in.sub)), 0xC0});
                 a.bytes({0x0F, 0xB6, 0xC0});
                 put(in.dst, RAX);
                 break;
@@ -1851,6 +2218,20 @@ struct Gen {
         for (uint32_t& l : local) l = a.new_label();
         stubs.clear();
 
+        // Which slots are named how often, and which a pointer can reach. An index may be
+        // folded only into the one instruction that reads it.
+        reads.assign(f.nslots, 0);
+        reached.assign(f.nslots, false);
+        for (uint32_t i = 0; i < f.ncode; i++) {
+            const XInst& in = f.code[i];
+            if (in.a >= 0 && static_cast<uint32_t>(in.a) < f.nslots) reads[static_cast<size_t>(in.a)] += 1;
+            if (in.b >= 0 && static_cast<uint32_t>(in.b) < f.nslots) reads[static_cast<size_t>(in.b)] += 1;
+            if (in.op == X_ADDR) {
+                const int64_t end = std::min<int64_t>(in.a + in.imm + in.imm2, f.nslots);
+                for (int64_t s = in.a + in.imm; s < end; s++) reached[static_cast<size_t>(s)] = true;
+            }
+        }
+
         // Where loops begin, so that each can start on a fresh 16 bytes and run
         // at the same speed wherever the code before it ends.
         std::vector<bool> seen(f.nlabels), loops(f.nlabels);
@@ -1911,7 +2292,21 @@ struct Gen {
         for (uint32_t i = 0; i < f.ncode; i++) {
             const XInst& in = f.code[i];
             if (in.op == X_LABEL && loops[static_cast<size_t>(in.imm)]) a.align();
-            if (!instruction(in, local)) return false;
+            if (in.op == X_RELEASE && holds_zero(i)) continue;
+            if (digits_for_concat(i)) {  // consumed the next instruction too
+                concat_digits(i);
+                i++;
+                continue;
+            }
+            if (uint32_t after = folded(i)) {  // consumed the instructions after it too
+                i += after;
+                continue;
+            }
+            if (branch_on_compare(i, local)) {  // consumed the next instruction too
+                i++;
+                continue;
+            }
+            if (!instruction(in, local, i)) return false;
         }
 
         for (const Stub& s : stubs) {

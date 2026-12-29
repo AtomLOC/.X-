@@ -1,0 +1,46 @@
+namespace bench_reals
+
+// The same program as bench/reals.xminus. X- halts when any real it computes becomes
+// infinite or "not a number", so every operation's result is checked the same way.
+// NaN and the infinities fail both comparisons, so the assert stops on any of them.
+fn checked(v: f64) -> f64 {
+    assert v <= 1.7976931348623157e308 && v >= -1.7976931348623157e308
+    v
+}
+
+fn rmul(a: f64, b: f64) -> f64 {
+    checked(a * b)
+}
+
+fn radd(a: f64, b: f64) -> f64 {
+    checked(a + b)
+}
+
+fn rsub(a: f64, b: f64) -> f64 {
+    checked(a - b)
+}
+
+fn escape(cr: f64, ci: f64) -> i64 {
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let n: i64 = 0
+    while n < 500 && radd(rmul(x, x), rmul(y, y)) <= 4.0 {
+        let next_x = radd(rsub(rmul(x, x), rmul(y, y)), cr)
+        y = radd(rmul(rmul(2.0, x), y), ci)
+        x = next_x
+        n = n + 1
+    }
+    n
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let total: i64 = 0
+    for row_number in 0..400i64 {
+        for column in 0..600i64 {
+            let cr = rsub(rmul(column.to_f64(), 0.005), 2.0)
+            let ci = rsub(rmul(row_number.to_f64(), 0.006), 1.2)
+            total = total + escape(cr, ci)
+        }
+    }
+    std.sys.Stdio.write_out("${total}\n")?
+}

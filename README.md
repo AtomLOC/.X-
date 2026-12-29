@@ -97,5 +97,5 @@ both with and without the optimiser.
 | `compiler/backend/emit.cpp`, `runtime_library.hpp` | x86-64 machine code and the small runtime |
 | `compiler/backend/pe.cpp` | the Windows `.exe` or `.dll` file |
 | `examples/` | `hello`, `safety`, `marks`, `words` and `inventory` (with `stock`) build today; the other three need features not built yet |
-| `bench/` | the programs timed in SPEC section 16 |
+| `bench/` | the programs timed in SPEC section 16; `compare.ps1` times them against `rivals/`, the same programs in Rust, C++, Zig and Blood |
 | `games/` | `snake.xminus`, a game written in X- |

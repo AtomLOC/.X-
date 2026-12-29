@@ -381,7 +381,7 @@ const Pass = struct {
     }
 
     /// `t = ...; v = t` becomes `v = ...`, and `t = v; ... t ...` reads v directly.
-    fn copies(self: *Pass) void {
+    fn copies(self: *Pass, outbuf: []const bool) void {
         self.count();
         const code = self.code;
         for (code, 0..) |*in, i| {
@@ -402,7 +402,8 @@ const Pass = struct {
             }
             const t: u32 = @intCast(in.dst);
             const v = in.a;
-            if (!self.passingThrough(t) or self.taken[@intCast(v)]) continue;
+            // A result buffer is written only by its call, which comes before this copy.
+            if (!self.passingThrough(t) or (self.taken[@intCast(v)] and !outbuf[@intCast(v)])) continue;
             var k = i + 1;
             while (k < code.len) : (k += 1) {
                 if (self.gone[k]) continue;
@@ -650,12 +651,12 @@ fn allocate(arena: std.mem.Allocator, code: []const ir.Inst, live: Liveness, npa
 }
 
 /// The slots of a task that must hold zero when it starts: those read before
-/// they are written and those whose address is taken. Null if the task is too
-/// big to tell.
+/// they are written and those whose address is taken, except result buffers
+/// (see `outBuffers`). Null if the task is too big to tell.
 pub fn startsAtZero(arena: std.mem.Allocator, code: []const ir.Inst, nslots: u32, nparams: u32, nlabels: u32) !?[]const u32 {
     const taken = try takenSlots(arena, code, nslots);
     const live = try analyse(arena, code, nslots, nlabels, taken) orelse return null;
-    return try zeroes(arena, live, taken, nslots, nparams);
+    return try zeroes(arena, live, taken, try outBuffers(arena, code, nslots), nslots, nparams);
 }
 
 fn takenSlots(arena: std.mem.Allocator, code: []const ir.Inst, nslots: u32) ![]bool {
@@ -670,12 +671,102 @@ fn takenSlots(arena: std.mem.Allocator, code: []const ir.Inst, nslots: u32) ![]b
     return taken;
 }
 
-fn zeroes(arena: std.mem.Allocator, live: Liveness, taken: []const bool, nslots: u32, nparams: u32) ![]u32 {
+/// The slots a call writes as its result, through the address it is given as its
+/// first argument, and that nothing reads before that call. A task that gives a
+/// value always writes it before it returns, so these need no zeroing. A slot
+/// qualifies only when its address goes to one call and every other use of it
+/// comes after that call in the same run of straight code: a run is only ever
+/// entered at its start, so the call has always happened first.
+fn outBuffers(arena: std.mem.Allocator, code: []const ir.Inst, nslots: u32) ![]bool {
+    const run_of = try arena.alloc(u32, code.len);
+    var runs: u32 = 0;
+    for (code, run_of) |in, *r| {
+        if (in.op == .label) runs += 1;
+        r.* = runs;
+        if (endsBlock(in.op)) runs += 1;
+    }
+
+    const uses_of = try arena.alloc(u32, nslots);
+    const defs_of = try arena.alloc(u32, nslots);
+    @memset(uses_of, 0);
+    @memset(defs_of, 0);
+    for (code) |in| {
+        const u = uses(in);
+        for (u.slice()) |s| uses_of[s] += 1;
+        if (def(in)) |s| defs_of[s] += 1;
+    }
+
+    // Per slot: the call that writes it, plus one, or zero. A slot that is
+    // reached any other way is marked bad.
+    const writer = try arena.alloc(u32, nslots);
+    const bad = try arena.alloc(bool, nslots);
+    @memset(writer, 0);
+    @memset(bad, false);
+    for (code, 0..) |in, i| {
+        if (in.op != .addr) continue;
+        const first: usize = @intCast(in.a + in.imm);
+        const words: usize = @intCast(in.imm2);
+        const call_at = outCall(code, run_of, i, uses_of, defs_of) orelse {
+            @memset(bad[first..][0..words], true);
+            continue;
+        };
+        for (first..first + words) |s| {
+            if (writer[s] != 0) bad[s] = true;
+            writer[s] = @intCast(call_at + 1);
+        }
+    }
+
+    for (code, 0..) |in, k| {
+        const u = uses(in);
+        var touched: [3]u32 = undefined;
+        var n: usize = 0;
+        for (u.slice()) |s| {
+            touched[n] = s;
+            n += 1;
+        }
+        if (def(in)) |s| {
+            touched[n] = s;
+            n += 1;
+        }
+        for (touched[0..n]) |s| {
+            if (writer[s] == 0) continue;
+            const call_at: usize = writer[s] - 1;
+            if (k <= call_at or run_of[k] != run_of[call_at]) bad[s] = true;
+        }
+    }
+
+    const out = try arena.alloc(bool, nslots);
+    for (out, writer, bad) |*o, w, b| o.* = w != 0 and !b;
+    return out;
+}
+
+/// The call that receives the address made by `code[at]` as its out-pointer, if
+/// that address is used nowhere else and the call is in the same run of code.
+fn outCall(code: []const ir.Inst, run_of: []const u32, at: usize, uses_of: []const u32, defs_of: []const u32) ?usize {
+    const p: u32 = @intCast(code[at].dst);
+    if (uses_of[p] != 1 or defs_of[p] != 1) return null;
+    var k = at + 1;
+    while (k < code.len and run_of[k] == run_of[at]) : (k += 1) {
+        if (code[k].op == .arg and code[k].a == @as(i32, @intCast(p))) break;
+    } else return null;
+    if (code[k].imm != 0) return null;
+    var c = k + 1;
+    while (c < code.len and run_of[c] == run_of[at]) : (c += 1) {
+        switch (code[c].op) {
+            .call, .call_ptr => return c,
+            .lib, .ffi => return null,
+            else => {},
+        }
+    }
+    return null;
+}
+
+fn zeroes(arena: std.mem.Allocator, live: Liveness, taken: []const bool, outbuf: []const bool, nslots: u32, nparams: u32) ![]u32 {
     var zero: std.ArrayList(u32) = .empty;
     var s: u32 = nparams;
     while (s < nslots) : (s += 1) {
         const at_entry = live.index[s] != Liveness.none and live.blocks.len != 0 and has(live.live_in[0], live.index[s]);
-        if (taken[s] or at_entry) try zero.append(arena, s);
+        if ((taken[s] and !outbuf[s]) or at_entry) try zero.append(arena, s);
     }
     return zero.items;
 }
@@ -699,7 +790,7 @@ pub fn run(arena: std.mem.Allocator, input: []ir.Inst, nslots: u32, nparams: u32
         pass.count();
         try pass.constants(live, nparams, arena);
         pass.compact();
-        pass.copies();
+        pass.copies(try outBuffers(arena, pass.code, nslots));
         pass.compact();
         pass.branches();
         pass.compact();
@@ -714,7 +805,7 @@ pub fn run(arena: std.mem.Allocator, input: []ir.Inst, nslots: u32, nparams: u32
     for (regs, taken) |*r, is_taken| r.* = if (is_taken) in_memory else unused;
     try allocate(arena, pass.code, live, nparams, regs);
 
-    const zero = try zeroes(arena, live, taken, nslots, nparams);
+    const zero = try zeroes(arena, live, taken, try outBuffers(arena, pass.code, nslots), nslots, nparams);
     const nframe = try pack(arena, pass.code, regs, zero, nparams);
     return .{ .code = pass.code, .regs = regs, .zero = zero, .nframe = nframe };
 }

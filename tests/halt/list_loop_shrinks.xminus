@@ -1,0 +1,15 @@
+\\ ! halt: list_loop_shrinks.xminus:13: item outside the list
+\\ exit 70
+\\ > 20
+use screen
+
+task main
+    {} -> flex xs ~ list of whole
+    xs.add[10]
+    xs.add[20]
+    xs.add[30]
+    each i in 0 upto xs.size
+        xs.remove[0]
+        screen.say["{xs#i}"]
+    /each
+/task
