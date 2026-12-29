@@ -1,0 +1,10 @@
+namespace bench_loop
+
+// The same program as bench/loop.xminus.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let total: i64 = 0
+    for i in 0..400000000i64 {
+        total = total + i % 7
+    }
+    std.sys.Stdio.write_out("${total}\n")?
+}

@@ -1,0 +1,23 @@
+namespace bench_texts
+
+// The same program as bench/texts.xminus.
+struct Item {
+    name: str
+    count: i64
+}
+
+fn make(n: i64) -> Item {
+    Item { name: "item ${n}", count: n }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let total: i64 = 0
+    for i in 0..1000000i64 {
+        let item = make(i)
+        if item.name == "item 500000" {
+            total = total + 1000000
+        }
+        total = total + item.count
+    }
+    std.sys.Stdio.write_out("${total}\n")?
+}

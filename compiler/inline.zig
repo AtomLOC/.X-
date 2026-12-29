@@ -150,12 +150,13 @@ fn expand(arena: std.mem.Allocator, f: *ir.Func, bodies: []const Body) !bool {
             if (z >= body.nparams)
                 try out.append(arena, .{ .op = .const_, .dst = base + @as(i32, @intCast(z)), .line = in.line });
         }
-        for (body.code) |old| {
+        for (body.code, 0..) |old, pos| {
             var new = old;
             const through: ?i32 = if ((old.op == .load or old.op == .store) and old.a >= 0 and old.a < body.nparams) target[@intCast(old.a)] else null;
             if (old.op == .ret) {
                 try out.append(arena, .{ .op = .const_, .dst = in.dst, .imm = old.imm, .line = old.line });
-                try out.append(arena, .{ .op = .jmp, .imm = end, .line = old.line });
+                // A return at the very end of the body falls through to the end label anyway.
+                if (pos + 1 < body.code.len) try out.append(arena, .{ .op = .jmp, .imm = end, .line = old.line });
                 continue;
             }
             if (through) |var_slot| {

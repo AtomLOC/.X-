@@ -12,6 +12,7 @@ const ir = @import("ir.zig");
 const types = @import("types.zig");
 const optimize = @import("optimize.zig");
 const inliner = @import("inline.zig");
+const nonneg_file = @import("check/nonneg.zig");
 
 const Error = diag.Error;
 const Type = types.Type;
@@ -58,6 +59,12 @@ pub const Local = struct {
     how: How,
     /// Line it was moved on, or 0 while it is still usable.
     moved: u32 = 0,
+    /// A counter of `each i in 0 upto xs.size` whose body cannot change `xs`: the local of
+    /// that list, so `xs#i` needs no check.
+    below: ?u32 = null,
+    /// A counter of `each i in 0 upto 400` never reaches this number, so a division by a
+    /// constant can use a shorter multiplication.
+    limit: ?i64 = null,
 
     pub fn owned(self: Local) bool {
         return self.how == .fixed or self.how == .flex or self.how == .take_param;
@@ -118,6 +125,8 @@ pub const Function = struct {
     raw_depth: u32 = 0,
     /// Locals whose list or table is being looked into, so must not change yet.
     locks: std.ArrayList(u32) = .empty,
+    /// Names of the task's own values that are never below zero; see check/nonneg.zig.
+    nonneg: nonneg_file.Set = .empty,
 };
 
 pub const Constant = struct { value: *const ast.Expr, type: ?*Type };
@@ -380,6 +389,7 @@ pub const Checker = struct {
             try self.halt(need.line, "a need was not met");
             try self.label(ok);
         }
+        self.f.nonneg = try nonneg_file.analyse(self.arena, node.params, node.body);
         if (!try self.sequence(node.body)) {
             if (info.gives != null) return self.d.fail(node.end_line, "not every path through `{s}` gives a value", .{node.name});
             try self.promises(null);

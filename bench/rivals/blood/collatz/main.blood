@@ -1,0 +1,20 @@
+namespace bench_collatz
+
+// The same program as bench/collatz.xminus.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let longest: i64 = 0
+    let best: i64 = 0
+    for start in 1..3000000i64 {
+        let n = start
+        let steps: i64 = 0
+        while n != 1 {
+            n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 }
+            steps = steps + 1
+        }
+        if steps > longest {
+            longest = steps
+            best = start
+        }
+    }
+    std.sys.Stdio.write_out("${best} ${longest}\n")?
+}

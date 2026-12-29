@@ -1,0 +1,18 @@
+namespace bench_tables
+
+// The same program as bench/tables.xminus, using the standard Map.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let t: Map<i64, i64> = Map.new()
+    for i in 0..500000i64 {
+        t.insert(i * 7919, i)
+    }
+    let total: i64 = 0
+    for _pass in 0..10 {
+        for i in 0..500000i64 {
+            if t.lookup(i * 7919) is .Some(v) {
+                total = total + v
+            }
+        }
+    }
+    std.sys.Stdio.write_out("${t.len()} ${total}\n")?
+}

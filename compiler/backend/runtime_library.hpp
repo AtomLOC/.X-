@@ -1117,8 +1117,56 @@
 
     // ───────────────────────── decimals and bits ─────────────────────────
 
+    // Whether slot s holds 2.0 just before instruction `at`: its nearest earlier write, with no
+    // label between, is that constant.
+    bool holds_two(int32_t s, uint32_t at) const {
+        if (s < 0 || reached[static_cast<size_t>(s)]) return false;
+        for (uint32_t k = at; k-- > 0;) {
+            const XInst& p = fn->code[k];
+            if (p.op == X_LABEL) return false;
+            if (p.dst == s) return p.op == X_CONST && p.imm == 0x4000000000000000ll;
+        }
+        return false;
+    }
+
+    // Whether instruction k is a decimal constant that only the comparison right after it
+    // reads. That comparison loads the constant itself, so its register is left alone.
+    bool folds_into_compare(uint32_t k) const {
+        const XInst& c = fn->code[k];
+        if (c.op != X_CONST || xmm_of(c.dst) < 0 || reads[static_cast<size_t>(c.dst)] != 1 || k + 1 >= fn->ncode) return false;
+        return fn->code[k + 1].op == X_FCMP && fn->code[k + 1].b == c.dst;
+    }
+
+    // Instructions that write nothing but their destination, so that a decimal register
+    // keeps its value across them.
+    static bool only_writes_dst(uint8_t op) {
+        return op == X_REAL || op == X_FCMP || op == X_CONST || op == X_COPY || op == X_CMP || op == X_JZ ||
+               op == X_JNZ || op == X_JCMP;
+    }
+
+    // The register holding the same operation on the same two decimal registers, computed
+    // earlier in this run of code, if nothing since could have changed it; otherwise -1.
+    int earlier_result(const XInst& in, uint32_t at) const {
+        if (in.a < 0 || in.b < 0 || xmm_of(in.a) < 0 || xmm_of(in.b) < 0) return -1;
+        for (uint32_t k = at; k-- > 0;) {
+            const XInst& p = fn->code[k];
+            if (p.op == X_LABEL || !only_writes_dst(p.op)) return -1;
+            if (p.op != X_REAL || p.sub != in.sub || p.width != in.width || p.a != in.a || p.b != in.b) continue;
+            // Its result overwrote an operand, so the operands no longer hold what it read.
+            if (p.dst == in.a || p.dst == in.b) return -1;
+            const int r = xmm_of(p.dst);
+            for (uint32_t j = k + 1; j < at && r >= 0; j++) {
+                const XInst& m = fn->code[j];
+                if (!only_writes_dst(m.op) || m.dst == in.a || m.dst == in.b) return -1;
+                if (m.dst >= 0 && xmm_of(m.dst) == r && !folds_into_compare(j)) return -1;
+            }
+            return r;
+        }
+        return -1;
+    }
+
     // Addition and the like stay in decimal registers, where the work is done.
-    void real_arithmetic(const XInst& in) {
+    void real_arithmetic(const XInst& in, uint32_t at) {
         if (in.sub == R_DIV) {
             get(RAX, in.b);
             a.rr(0x03, RAX, RAX);  // drops the sign of zero
@@ -1127,12 +1175,24 @@
         // Work in the destination's own register unless that would lose `b`.
         int w = xmm_of(in.dst);
         if (w < 0 || w == xmm_of(in.b)) w = 0;
-        load_decimal(w, in.a);
-        const uint8_t op = in.sub == R_ADD ? 0x58 : in.sub == R_SUB ? 0x5C : in.sub == R_MUL ? 0x59 : 0x5E;
-        a.sse(0xF2, op, w, in_decimal(in.b, 1));
-        if (in.width == 32) {
-            a.sse(0xF2, 0x5A, w, w);
-            a.sse(0xF3, 0x5A, w, w);
+        const int again = earlier_result(in, at);
+        if (again >= 0) {
+            if (w != again) a.sse(0x66, 0x28, w, again);  // movapd: the same value, computed already
+        } else {
+            // Twice a number is that number added to itself, to the same bits.
+            const bool doubles = in.sub == R_MUL && in.b >= 0 && (holds_two(in.a, at) || holds_two(in.b, at));
+            if (doubles) {
+                load_decimal(w, holds_two(in.a, at) ? in.b : in.a);
+                a.sse(0xF2, 0x58, w, w);  // addsd
+            } else {
+                load_decimal(w, in.a);
+                const uint8_t op = in.sub == R_ADD ? 0x58 : in.sub == R_SUB ? 0x5C : in.sub == R_MUL ? 0x59 : 0x5E;
+                a.sse(0xF2, op, w, in_decimal(in.b, 1));
+            }
+            if (in.width == 32) {
+                a.sse(0xF2, 0x5A, w, w);
+                a.sse(0xF3, 0x5A, w, w);
+            }
         }
         // `imm` says a later step of the same sum checks for this one.
         if (!in.imm) {
@@ -1145,11 +1205,11 @@
         store_decimal(in.dst, w);
     }
 
-    bool real_instruction(const XInst& in) {
+    bool real_instruction(const XInst& in, uint32_t at) {
         const bool single = in.width == 32;
         const uint64_t two63 = 0x43E0000000000000ull;
         if (in.sub == R_ADD || in.sub == R_SUB || in.sub == R_MUL || in.sub == R_DIV) {
-            real_arithmetic(in);
+            real_arithmetic(in, at);
             return true;
         }
         get(RAX, in.a);

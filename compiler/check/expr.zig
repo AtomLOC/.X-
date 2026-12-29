@@ -6,6 +6,7 @@ const ast = @import("../ast.zig");
 const ir = @import("../ir.zig");
 const types = @import("../types.zig");
 const root_file = @import("../check.zig");
+const nonneg = @import("nonneg.zig");
 
 const Checker = root_file.Checker;
 const max_frame_slots = root_file.max_frame_slots;
@@ -396,13 +397,23 @@ pub fn binaryValue(self: *Checker, e: *const ast.Expr) Error!Value {
         .wrap_mul => .wmul,
         else => unreachable,
     };
+    // A number that is never below zero, divided by a positive one, gives the same answer
+    // either way, and the unsigned sequence is shorter. In a promise, `result` is not the
+    // body's own name, so the body's analysis is not used there.
+    // For an unsigned division, `imm` is the number's ceiling when a loop counter gives it, else 0.
+    var unsigned = false;
+    var ceiling: i64 = 0;
     if (op == .div or op == .mod) {
         if (try self.constant(b.right)) |n| {
             if (n == 0) return self.d.fail(e.line, "division by zero", .{});
+            unsigned = n > 0 and self.f.promise_limit == null and nonneg.holds(b.left, &self.f.nonneg);
+            if (unsigned and b.left.data == .name) {
+                if (self.find(b.left.data.name)) |k| ceiling = self.f.locals.items[k].limit orelse 0;
+            }
         }
     }
     const out = try self.temp(t);
-    try self.emit(.{ .op = op, .width = t.bits, .sign = @intFromBool(t.signed), .dst = idx(out.slot), .a = idx(left.slot), .b = idx(right.slot), .line = e.line });
+    try self.emit(.{ .op = op, .width = t.bits, .sign = @intFromBool(t.signed and !unsigned), .dst = idx(out.slot), .a = idx(left.slot), .b = idx(right.slot), .imm = ceiling, .line = e.line });
     return out;
 }
 

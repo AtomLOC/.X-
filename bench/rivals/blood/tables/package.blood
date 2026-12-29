@@ -1,0 +1,5 @@
+Package {
+    name: "bench_tables"
+    version: "0.1.0"
+    entry: "bench_tables.main"
+}

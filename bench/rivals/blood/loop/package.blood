@@ -1,0 +1,5 @@
+Package {
+    name: "bench_loop"
+    version: "0.1.0"
+    entry: "bench_loop.main"
+}

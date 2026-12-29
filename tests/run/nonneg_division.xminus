@@ -1,0 +1,77 @@
+\\ Division of a number that can be below zero keeps its sign: the shorter unsigned
+\\ sequence is only for numbers that never go below zero. Each case below breaks
+\\ that rule on purpose, from a different direction.
+\\ > -3
+\\ > -4
+\\ > -3
+\\ > -1
+\\ > 0
+\\ > 0
+\\ > 0
+\\ > 1
+\\ > -1
+\\ > 0
+\\ > 0
+\\ > 1
+\\ > 2
+\\ > 3
+\\ > 5
+\\ > 1
+use screen
+
+task halve[n ~ whole]
+    n / 2 -> new h
+    screen.say["{h}"]
+/task
+
+task shift[change n ~ whole]
+    0 - 9 -> n
+/task
+
+task main
+    \\ Made negative by subtraction, then divided.
+    0 -> flex m
+    m - 7 -> m
+    m / 2 -> new h1
+    screen.say["{h1}"]
+
+    \\ Made negative by a task that changes it.
+    0 -> flex s
+    shift[change s]
+    s / 2 -> new h2
+    screen.say["{h2}"]
+
+    \\ Passed to a task as a plain value, so the task cannot know it is negative.
+    halve[m]
+
+    \\ A counter that starts below zero.
+    each i in 0 upto 5
+        i - 2 -> new d
+        d / 2 -> new q
+        screen.say["{q}"]
+    /each
+
+    \\ The same name again, counting from below zero: this division keeps its sign.
+    each i in -2 upto 0
+        i / 2 -> new g
+        screen.say["{g}"]
+    /each
+
+    \\ Made by wrapping arithmetic, so it wraps to -1.
+    0 wrap- 1 -> new w
+    w / 2 -> new wh
+    screen.say["{wh}"]
+
+    \\ Only ever added to from zero, so the shorter sequence is used. The results must
+    \\ still be the same as the signed ones.
+    0 -> flex t
+    each k in 0 upto 4
+        t + 5 -> t
+        t / 4 -> new p
+        screen.say["{p}"]
+    /each
+
+    \\ A remainder takes the sign of the right side, so this is 1, not -1.
+    m mod 2 -> new r
+    screen.say["{r}"]
+/task
